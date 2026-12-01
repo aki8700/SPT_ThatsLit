@@ -7,7 +7,7 @@
 > - All credit for the original concept, design, and codebase belongs to **No3371 / BA**.
 > - This port is distributed under the original repository's **MIT License** (`Copyright (c) 2023 BA` — see [`LICENSE`](./LICENSE)).
 > - I reached out to the original author regarding an SPT 4.1 port, and while waiting with no reply yet, I am sharing this port so the community can enjoy That's Lit on SPT 4.1.x right away. If the original author releases an official SPT 4.1 update or requests this port to be taken down/archived, I will gladly comply immediately.
-> - **Do not report bugs from this port to No3371 or Solarint (SAIN).** Please report issues on this fork's issue tracker instead.
+> - The port maintainer handles questions about this build. See the [SPT 4.1 port on Forge](https://sp-mod.com/mod/3450/thats-lit-logical-ai-vision-spt-41-port).
 
 ---
 
@@ -33,17 +33,13 @@
 - Syncs both **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) from clients to the host/headless so bots react accurately to every player in Co-op and Headless raids.
 - Headless (`-batchmode`) skips GPU camera rendering automatically while keeping local foliage checks and synced brightness/terrain scores active for bots.
 
-### Performance & Stability Improvements (Zero Stealth Fidelity Loss)
-- **6-Angle Camera Cache & Smart Rate Cap (`Throttle Camera`)**:
-  - Caches all 6 brightness camera angles so skipped frames reuse real measurements instead of zero-luminance frames.
-  - Dynamically caps camera updates while moving or reacting to light/pose/shot/shadow changes (`Camera Max Rate (Hz)`, default `18 Hz`) and slows down when stationary (`Camera Idle Rate (Hz)`, default `6 Hz` in darkness / `1 Hz` in bright daylight).
-  - Default is `false` to match original behavior; **enabling `Throttle Camera` in the F12 menu is strongly recommended** for a noticeable CPU/FPS boost in night, indoor, and heavy maps without losing stealth accuracy.
-- **Static Foliage 2D Spatial Broadphase (`Foliage Spatial Grid`, default `true`)**:
-  - Builds a lightweight (~1–2 MB) hashed 2D spatial index of static map foliage colliders at raid start (auto-invalidated on additive scene loads).
-  - Skips `Physics.OverlapSphereNonAlloc` in O(1) whenever no static foliage collider can intersect the 4 m sphere around the player, and falls back to exact PhysX on contact so results remain 100% identical to vanilla.
-- **Memory & CPU Cleanup**:
-  - Persistent `NativeArray` readback buffers with strict ownership & disposal (eliminates per-frame allocations and native leaks).
-  - O(1) GPUI cell lookup, pre-classified `DetailKind` enum, memoized foliage regex, cached `RaycastIgnoreGlass`, and thread-safe logging/compat loading.
+### Performance improvements
+
+**Brightness camera.** If you use That's Lit for lighting, enable **F12 > That's Lit > 2. Darkness / Brightness > Throttle Camera** to reduce camera renders. The default is off. The camera keeps readings from six angles. With throttling on, it reuses those readings between renders. The default cap is 18 renders per second during movement or a change in pose, light, gunfire or shadow. After a sweep, the idle cap ranges from 6 Hz in darkness to 1 Hz in bright light. Adjust the active and idle caps with **Camera Max Rate (Hz)** and **Camera Idle Rate (Hz)**. These rates count individual angles. A full sweep takes six renders.
+
+**Foliage checks.** The port indexes static foliage when needed. If the index finds no candidate within 4 m of the player, That's Lit skips the physics query. Otherwise it runs the usual query. **Foliage Spatial Grid** is on by default. Turn it off if another mod adds or moves foliage colliders during a raid.
+
+The port reuses GPU readback buffers and looks up terrain detail cells directly when sampling grass. It preclassifies grass types and caches foliage names and glass-raycast lookups.
 
 ---
 
@@ -53,7 +49,7 @@
 1. Download the release archive (`ThatsLit_1.4100.0_SPT4.1.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
-3. *(Recommended for better FPS)* Press **F12** in-game -> **That's Lit** -> **2. Darkness / Brightness** -> enable **`Throttle Camera`**.
+3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).
 
 ### Fika Co-op / Local Headless (Optional)
 1. Install `ThatsLit.Core` as above on **both** the client(s) and the host / Headless client.
@@ -120,6 +116,19 @@ Custom lights, lasers, NVGs, and thermal scopes/goggles can be registered throug
 
 ---
 
+## Lighting with COMET
+
+For COMET 1.0.0 through 1.2.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md)
+
+COMET 1.0.0 already adjusts how quickly bots first spot a target in shadow. That's Lit also adjusts how quickly bots see a human player. If both lighting effects are active, darkness can delay first detection twice. [COMET 1.0.0 lighting implementation](https://github.com/Chazut/COMET/blob/1.0.0/Client/LocalExposureAdapter.cs)
+
+| Which mod should handle lighting? | Settings |
+| --- | --- |
+| COMET (including 1.0.0) | In F12 under **That's Lit**, leave **1. Main > Enable** on and turn **2. Darkness / Brightness > Enable** off. Grass and foliage concealment still work. For Fika, use the same choice on the clients and the AI host or headless instance. |
+| That's Lit (COMET 1.1.0 and 1.2.0) | Keep the That's Lit brightness module on. In COMET's web editor, turn off **General > Light-based detection**, save and start the next raid. This also turns off COMET's lighting adjustment for AI targets. That's Lit samples human players. |
+
+COMET's author lists this as a lighting workaround and reports no personal raid test of the pairing. The SAIN AI vs AI limits control sight and hearing between bots separately. [COMET 1.1.0 release notes](https://github.com/Chazut/COMET/blob/1.2.0/releases/1.1.0/github.md) · [COMET 1.2.0 compatibility guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md#known-overlap)
+
 ## Recommended Mods & SAIN Notes
 
 - **SAIN (4.5.x)**:
@@ -127,14 +136,6 @@ Custom lights, lasers, NVGs, and thermal scopes/goggles can be registered throug
   - Check SAIN's **Vision Speed** settings for Movement, Elevation, Peripheral Vision, and Pose to avoid double-stacking modifiers if bots feel too blind.
   - Headshot Protection is less necessary due to per-body-part randomness.
 - **Loadout / Overhaul Mods** (e.g., Realism, ALP, etc.): Recommended so night-raid bots properly carry NVGs and flashlights.
-
----
-
-## Performance
-
-- Only the **Brightness** module has a noticeable FPS cost because it uses an extra Unity camera to observe the player.
-- With **`Throttle Camera` enabled** in this SPT 4.1 port (F12 -> `2. Darkness / Brightness`), camera rendering is dynamically capped and cached across all 6 angles (18 Hz active / 6 Hz dark idle / 1 Hz bright idle), cutting camera CPU overhead dramatically while keeping stealth behavior accurate.
-- If you don't care about lighting/darkness mechanics at all, you can disable the Brightness module completely while keeping foliage, grass, and other modules active.
 
 ---
 
