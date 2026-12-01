@@ -77,6 +77,11 @@
             "id": "5d1b5e94d7ad1a2b865a96b0",
             "_comment": "scope_all_flir_rs32_225_9x_35_60hz",
             "template": "vanilla_general_thermal_scopes"
+        },
+        {
+            "id": "67641b461c2eb66ade05dba6",
+            "_comment": "scope_base_ciklon_shakhin_37x",
+            "template": "vanilla_general_thermal_scopes"
         }
     ],
     "goggleTemplates": [
@@ -152,6 +157,16 @@
             "id": "5c0696830db834001d23f5da",
             "template": "vanilla_nv_goggles",
             "_comment": "nvg_alfa_pnv-10t"
+        },
+        {
+            "id": "67506ca81f18589016006aa6",
+            "_comment": "nvg_pnv-57e",
+            "template": "vanilla_nv_goggles"
+        },
+        {
+            "id": "689b889473ebd6871805edd6",
+            "_comment": "nvg_l3_pvs-31a (WTT Content Backport)",
+            "template": "vanilla_nv_goggles"
         }
     ],
     "deviceTemplates": [
@@ -594,6 +609,31 @@
             "id": "644a3df63b0b6f03e101e065",
             "_comment": "MAWL-C1+",
             "template": "vanilla_L_L-_IL_IL-_ILS_ILS-"
+        },
+        {
+            "id": "646f62fee779812413011ab7",
+            "_comment": "flashlight_zenit_2d",
+            "template": "vanilla_L"
+        },
+        {
+            "id": "68bedc0365e7dcf94f0cb0fc",
+            "_comment": "tactical_all_insight_anpeq15_black (WTT Content Backport)",
+            "template": "vanilla_LS_ILS_IL_ILILS"
+        },
+        {
+            "id": "6a186ccfbe0d66d438005e4e",
+            "_comment": "tactical_all_l3harris_ngal (WTT Content Backport)",
+            "template": "vanilla_LS_ILS_IL_ILILS"
+        },
+        {
+            "id": "689c887cd18a3665b8045743",
+            "_comment": "flashlight_surefire_m600_ultra_scout (WTT Content Backport)",
+            "template": "vanilla_L"
+        },
+        {
+            "id": "6a9bf1fed67da98b239147e5",
+            "_comment": "pp2000_flashlight (Russian SF Pack)",
+            "template": "vanilla_L_L"
         }
     ],
     "extraDevices": [

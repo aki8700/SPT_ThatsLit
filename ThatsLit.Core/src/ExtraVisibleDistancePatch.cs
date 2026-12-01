@@ -92,26 +92,20 @@ namespace ThatsLit
                 thermalActive = mask == EFT.InventoryLogic.NightVisionComponent.EMask.Thermal;
                 nvgActive = mask != null && mask != EFT.InventoryLogic.NightVisionComponent.EMask.Thermal;
                 if (thermalActive)
-                {
-                    string goggleId = botNVG.NightVisionItem?.Item?.StringTemplateId ?? string.Empty;
-                    if (ThatsLitCompat.Goggles.TryGetValue(goggleId, out var goggleCompat) && goggleCompat?.TemplateInstance?.thermal != null)
-                        thermalRange = goggleCompat.TemplateInstance.thermal.effectiveDistance;
-                    else
-                        thermalRange = 200f;
-                }
+                    thermalRange = ThatsLitCompat.FindGoggle(botNVG.NightVisionItem)?.thermal?.effectiveDistance ?? 200f;
             }
             else
             {
                 EFT.InventoryLogic.SightComponent sightMod = __instance.Owner?.GetPlayer?.ProceduralWeaponAnimation?.CurrentAimingMod;
                 if (sightMod != null)
                 {
-                    ThatsLitCompat.Scopes.TryGetValue(sightMod.Item?.StringTemplateId ?? string.Empty, out var scopeCompat);
-                    if (scopeCompat?.TemplateInstance?.thermal != null)
+                    var scope = ThatsLitCompat.FindScope(sightMod);
+                    if (scope?.thermal != null)
                     {
                         thermalActive = true;
-                        thermalRange = scopeCompat.TemplateInstance.thermal.effectiveDistance;
+                        thermalRange = scope.thermal.effectiveDistance;
                     }
-                    else if (scopeCompat?.TemplateInstance?.nightVision != null)
+                    else if (scope?.nightVision != null)
                         nvgActive = true;
                 }
             }

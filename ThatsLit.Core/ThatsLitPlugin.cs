@@ -25,7 +25,7 @@ namespace ThatsLit
         public const int TarkovVersion = 40743;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "That's Lit";
-        public const string ModVersion = "1.4100.1";
+        public const string ModVersion = "1.4100.2";
         public const string SPTGUID = "com.SPT.core";
         public const string SPTVersion = "4.1.0";
         private static long modVersionComparable;
