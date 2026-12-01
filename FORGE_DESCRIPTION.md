@@ -106,7 +106,7 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 - **EFT `0.16.9.5.40743` & SAIN `4.5.x` Compatibility**:
   - Updated `SeenCoefPatch` (corrected speed/time polarity + double precision + `_allPartsVision.HasLineOfSight`), `PartVisionThresholdPatch`, `ExtraVisibleDistancePatch` (prevents SAIN double distance addition + thermal goggle support), `EncounteringPatch` (`AimingManager.CurrentAiming` + visibility clear), and `BlindFirePatch`.
   - Updated terrain grass sampling for EFT 0.16.9 GPU Instancer (`GPUInstancerDetailCell`) and safe `TarkovApplication.Exist` lookup.
-  - Added SAIN `4.5.x` `_nextAimingDelay` compatibility. *(Note: `SAINNoBushOverride` is intentionally disabled on SAIN 4.5.x because `SAINNoBushESP` no longer exists in SAIN 4.5.)*
+  - Added SAIN `4.5.x` `_nextAimingDelay` compatibility. *(The `Interrupt SAIN No Bush` option is removed because SAIN 4.5.x no longer has the component it hooked.)*
   - Disabled upstream SPT 3.10 `UpdateNotifier` checks so no false update warnings appear.
 - **Optional Fika `2.4.x` + Headless `1.5.x` Support (`ThatsLit.Sync`)**:
   - Full client-to-host synchronization of **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib.

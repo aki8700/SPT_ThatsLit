@@ -25,7 +25,7 @@
 - Updated vision, sighting, and aiming patches for EFT `0.16.9.5.40743` (`SeenCoefPatch` polarity fix + double precision, `PartVisionThresholdPatch`, `ExtraVisibleDistancePatch`, `EncounteringPatch`, `BlindFirePatch`).
 - Updated terrain/grass sampling for EFT 0.16.9 GPU Instancer (`GPUInstancerDetailCell`) and safe `TarkovApplication.Exist` lookup.
 - Added compatibility for **SAIN 4.5.x** (including `_nextAimingDelay` handling and preventing double vision-distance additions).
-  - *Note*: `Interrupt SAIN No Bush ESP` (`SAINNoBushOverride`) is intentionally disabled on SAIN 4.5.x because `SAINNoBushESP` no longer exists in SAIN 4.5.
+  - Removed the `Interrupt SAIN No Bush` option. SAIN 4.5.x no longer has the component it hooked.
 - Disabled upstream 3.10 `UpdateNotifier` check to prevent false update prompts.
 
 ### Optional Fika 2.4.x & Headless 1.5.x Support (`ThatsLit.Sync`)
