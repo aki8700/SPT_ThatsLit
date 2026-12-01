@@ -46,7 +46,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ## Installation
 
 ### Single-Player (Solo SPT 4.1.x)
-1. Download the release archive (`ThatsLit_1.4100.0_SPT4.1.zip`).
+1. Download the release archive (`ThatsLit_1.4100.1_SPT4.1.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).
@@ -120,14 +120,14 @@ Custom lights, lasers, NVGs, and thermal scopes/goggles can be registered throug
 
 For COMET 1.0.0 through 1.2.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md)
 
-COMET 1.0.0 already adjusts how quickly bots first spot a target in shadow. That's Lit also adjusts how quickly bots see a human player. If both lighting effects are active, darkness can delay first detection twice. [COMET 1.0.0 lighting implementation](https://github.com/Chazut/COMET/blob/1.0.0/Client/LocalExposureAdapter.cs)
+COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. From 1.4100.1, That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players when ThatsLit.Sync is missing on the AI host. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.2.0/Client/LocalExposureAdapter.cs)
 
-| Which mod should handle lighting? | Settings |
+| Which mod should handle lighting for human players? | Settings |
 | --- | --- |
-| COMET (including 1.0.0) | In F12 under **That's Lit**, leave **1. Main > Enable** on and turn **2. Darkness / Brightness > Enable** off. Grass and foliage concealment still work. For Fika, use the same choice on the clients and the AI host or headless instance. |
-| That's Lit (COMET 1.1.0 and 1.2.0) | Keep the That's Lit brightness module on. In COMET's web editor, turn off **General > Light-based detection**, save and start the next raid. This also turns off COMET's lighting adjustment for AI targets. That's Lit samples human players. |
+| That's Lit (default) | Keep the defaults. Leave the That's Lit brightness module on and COMET's **General > Light-based detection** on, so AI targets keep COMET's lighting. |
+| COMET | This is the COMET author's recommendation. In F12 under **That's Lit**, leave **1. Main > Enable** on and turn **2. Darkness / Brightness > Enable** off. Grass and foliage concealment still work. For Fika, use the same choice on the clients and the AI host or headless instance. |
 
-COMET's author lists this as a lighting workaround and reports no personal raid test of the pairing. The SAIN AI vs AI limits control sight and hearing between bots separately. [COMET 1.1.0 release notes](https://github.com/Chazut/COMET/blob/1.2.0/releases/1.1.0/github.md) · [COMET 1.2.0 compatibility guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md#known-overlap)
+COMET's author reports no personal raid test of either pairing. The SAIN AI vs AI limits control sight and hearing between bots separately. [COMET 1.2.0 compatibility guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md#known-overlap)
 
 ## Recommended Mods & SAIN Notes
 

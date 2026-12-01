@@ -27,6 +27,32 @@ namespace ThatsLit
             return AccessTools.Method(typeof(EnemyInfo), nameof(EnemyInfo.GetVisibilityChangeSpeedK));
         }
 
+        internal static bool TryGetTarget(EnemyInfo info, out ThatsLitPlayer player, out BotImpactType botImpactType)
+        {
+            player = null;
+            botImpactType = BotImpactType.DEFAULT;
+            if (!ThatsLitPlugin.EnabledMod.Value
+             || (ThatsLitPlugin.FinalImpactScaleDelaying.Value == 0 && ThatsLitPlugin.FinalImpactScaleFastening.Value == 0)
+             || ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(info.Owner?.Profile?.Info?.Settings?.Role))
+                return false;
+
+            WildSpawnType spawnType = info.Owner?.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault;
+            botImpactType = Utility.GetBotImpactType(spawnType);
+            if ((botImpactType == BotImpactType.BOSS && !ThatsLitPlugin.IncludeBosses.Value)
+             || Utility.IsExcludedSpawnType(spawnType))
+                return false;
+
+            return Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(info.Person, out player) == true
+                && player?.Player != null;
+        }
+
+        internal static bool AppliesBrightness(EnemyInfo info)
+            => info?.Owner?.LookSensor != null
+            && info.Person != null
+            && ThatsLitPlugin.EnabledLighting.Value
+            && TryGetTarget(info, out var player, out _)
+            && player.PlayerLitScoreProfile != null;
+
         [ThreadStatic] internal static BotOwner _lastThresholdBot;
         [ThreadStatic] internal static int _lastThresholdFrame;
         [ThreadStatic] internal static float _lastThresholdVcs;
@@ -53,21 +79,7 @@ namespace ThatsLit
 
             if (seenSec >= 8888
              || float.IsNaN(seenSec) || float.IsInfinity(seenSec)
-             || !ThatsLitPlugin.EnabledMod.Value
-             || (ThatsLitPlugin.FinalImpactScaleDelaying.Value == 0 && ThatsLitPlugin.FinalImpactScaleFastening.Value == 0)
-             || ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(__instance.Owner?.Profile?.Info?.Settings?.Role))
-                return;
-
-            WildSpawnType spawnType = __instance.Owner?.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault;
-            BotImpactType botImpactType = Utility.GetBotImpactType(spawnType);
-            if ((botImpactType == BotImpactType.BOSS && !ThatsLitPlugin.IncludeBosses.Value) // Is a boss, and not including bosses
-             || Utility.IsExcludedSpawnType(spawnType)) // 
-                return;
-
-            ThatsLitPlayer player = null;
-            if (Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(__instance.Person, out player) != true
-             || player == null
-             || player.Player == null)
+             || !TryGetTarget(__instance, out ThatsLitPlayer player, out BotImpactType botImpactType))
                 return;
 
             var original = seenSec;

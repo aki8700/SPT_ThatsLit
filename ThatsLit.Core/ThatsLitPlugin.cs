@@ -25,7 +25,7 @@ namespace ThatsLit
         public const int TarkovVersion = 40743;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "That's Lit";
-        public const string ModVersion = "1.4100.0";
+        public const string ModVersion = "1.4100.1";
         public const string SPTGUID = "com.SPT.core";
         public const string SPTVersion = "4.1.0";
         private static long modVersionComparable;
@@ -48,6 +48,7 @@ namespace ThatsLit
     [BepInDependency(SPTGUID, SPTVersion)]
     [BepInProcess(EscapeFromTarkov)]
     [BepInDependency("me.sol.sain", BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(CometLightingHandoffPatch.CometGuid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("bastudio.updatenotifier", BepInDependency.DependencyFlags.SoftDependency)]
     public class ThatsLitPlugin : BaseUnityPlugin
     {
@@ -349,6 +350,16 @@ namespace ThatsLit
             new ExtraVisibleDistancePatch().Enable();
             new InitiateShotMonitor().Enable();
             new BlindFirePatch().Enable();
+            if (Chainloader.PluginInfos.ContainsKey(CometLightingHandoffPatch.CometGuid))
+            {
+                if (CometLightingHandoffPatch.FindTarget() != null)
+                {
+                    new CometLightingHandoffPatch().Enable();
+                    Logger.LogInfo("COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.");
+                }
+                else
+                    Logger.LogWarning("COMET detected, but its lighting hook was not found. Both mods may delay detection in darkness. See the README section Lighting with COMET.");
+            }
             // SAINNoBushOverride is intentionally not enabled: SAIN 4.5.x has no SAIN.Components.SAINNoBushESP,
             // so enabling it throws PatchException and aborts Awake(). InterruptSAINNoBush is kept as a no-op config.
         }
