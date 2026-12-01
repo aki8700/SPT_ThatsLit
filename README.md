@@ -120,7 +120,7 @@ Since 1.4100.2, night vision and thermal goggles without an entry use the generi
 
 ## Lighting with SAIN
 
-SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it from your brightness. From 1.4100.3, That's Lit removes SAIN's night delay for each human player it has brightness for, so darkness is judged once. Bots therefore spot you sooner at night than in earlier versions. To tune it, use **Final Impact Scale (Slower)** in F12.
+SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it from your brightness. From 1.4100.3, That's Lit removes SAIN's night delay for each human player it has brightness for, so darkness is judged once. Bots therefore spot you sooner at night than in earlier versions. If bots now react too fast in the dark, raise **2. Darkness / Brightness > Darkness Impact Offset** (default 0.5, maximum 1) on the machine that hosts the AI. On a headless host, edit `BepInEx\config\bastudio.thatslit.cfg`.
 
 - SAIN's light effects stay: your white light, laser, or IR device still speeds up detection, and so does a bot's own light when you are in its range.
 - SAIN still applies its weather modifier, because That's Lit does not model fog or rain. SAIN's night vision distance is unchanged.
