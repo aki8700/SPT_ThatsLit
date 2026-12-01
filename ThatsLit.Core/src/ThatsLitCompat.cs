@@ -101,7 +101,7 @@ namespace ThatsLit
         internal static void ReportUnlisted (Item item, string detail)
         {
             if (reportedUnlisted.Add(item.StringTemplateId))
-                Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.ShortName.Localized()} ({item.StringTemplateId}): {detail}.");
+                Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.Template._name} ({item.StringTemplateId}): {detail}.");
         }
 
         private static readonly object loadLock = new object();
