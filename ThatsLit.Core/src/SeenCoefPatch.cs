@@ -162,8 +162,7 @@ namespace ThatsLit
             BotNightVisionData nightVision = __instance.Owner.NightVision;
             ThatsLitCompat.GoggleTemplate activeGoggle = null;
             if (nightVision?.UsingNow == true) 
-                if (ThatsLitCompat.Goggles.TryGetValue(nightVision.NightVisionItem?.Item?.StringTemplateId ?? string.Empty, out var goggle))
-                    activeGoggle = goggle?.TemplateInstance;
+                activeGoggle = ThatsLitCompat.FindGoggle(nightVision.NightVisionItem);
             if (activeGoggle != null) 
             {
                 if (nightVision.NightVisionItem?.Template?.Mask == NightVisionComponent.EMask.Thermal
@@ -196,8 +195,7 @@ namespace ThatsLit
             {
                 EFT.InventoryLogic.SightComponent sightMod = __instance.Owner?.GetPlayer?.ProceduralWeaponAnimation?.CurrentAimingMod;
                 if (sightMod != null)
-                    if (ThatsLitCompat.Scopes.TryGetValue(sightMod.Item?.StringTemplateId ?? string.Empty, out var scope))
-                        activeScope = scope?.TemplateInstance;
+                    activeScope = ThatsLitCompat.FindScope(sightMod);
                 if (activeScope != null) {
                     if (rand1 < 0.1f) sightMod.SetScopeMode(UnityEngine.Random.Range(0, sightMod.ScopesCount), UnityEngine.Random.Range(0, 2));
                     float currentZoom = sightMod.GetCurrentOpticZoom();

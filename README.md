@@ -46,7 +46,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ## Installation
 
 ### Single-Player (Solo SPT 4.1.x)
-1. Download the release archive (`ThatsLit_1.4100.1_SPT4.1.zip`).
+1. Download the release archive (`ThatsLit_1.4100.2_SPT4.1.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).
@@ -113,6 +113,8 @@ All maps are supported. The Brightness module is automatically disabled on Day F
 
 ### Custom Gear Compatibility (`*.thatslitcompat.json`)
 Custom lights, lasers, NVGs, and thermal scopes/goggles can be registered through any `*.thatslitcompat.json` file placed anywhere inside `BepInEx\plugins\`. See `default.thatslitcompat.json`, `empty.thatslitcompat.json`, and `That's Lit Compat Guide.md` included in the release.
+
+Since 1.4100.2, night vision and thermal goggles without an entry use the generic vanilla values for their type. Lights, lasers, and night vision or thermal scopes still need an entry. The BepInEx log names each unlisted item once per game session (`No thatslitcompat entry for ...`).
 
 ---
 

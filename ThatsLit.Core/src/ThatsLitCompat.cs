@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using EFT.InventoryLogic;
 
 namespace ThatsLit
 {
@@ -57,6 +58,51 @@ namespace ThatsLit
         public static Dictionary<string, Device> Devices                  => Volatile.Read(ref _snapshot).Devices;
         public static Dictionary<string, Device> ExtraDevices             => Volatile.Read(ref _snapshot).ExtraDevices;
 
+
+        // Item category the game uses for night vision and thermal scopes.
+        private const string SpecialScopeParentId = "55818aeb4bdc2ddc698b456a";
+        private static readonly HashSet<string> reportedUnlisted = new HashSet<string>();
+
+        /// <summary>
+        /// Goggles without an entry get a generic vanilla template chosen by the game's own mask type.
+        /// </summary>
+        internal static GoggleTemplate FindGoggle (NightVisionComponent goggle)
+        {
+            Item item = goggle?.Item;
+            if (item == null) return null;
+            if (Goggles.TryGetValue(item.StringTemplateId, out var listed) && listed?.TemplateInstance != null)
+                return listed.TemplateInstance;
+
+            bool thermal = goggle.Template?.Mask == NightVisionComponent.EMask.Thermal;
+            string fallback = thermal ? "vanilla_thermal_t7" : "vanilla_nv_goggles";
+            ReportUnlisted(item, $"goggles, using {fallback}");
+            GoggleTemplates.TryGetValue(fallback, out var template);
+            return template;
+        }
+
+        /// <summary>
+        /// Night vision and thermal scopes can't be told apart from item data, so unlisted ones are only reported.
+        /// </summary>
+        internal static ScopeTemplate FindScope (SightComponent sight)
+        {
+            Item item = sight?.Item;
+            if (item == null) return null;
+            if (Scopes.TryGetValue(item.StringTemplateId, out var listed))
+                return listed?.TemplateInstance;
+
+            if (item.Template.ParentId == SpecialScopeParentId)
+                ReportUnlisted(item, "special scope, no night vision or thermal effect");
+            return null;
+        }
+
+        /// <summary>
+        /// Logs each unlisted item once per game session. Main thread only.
+        /// </summary>
+        internal static void ReportUnlisted (Item item, string detail)
+        {
+            if (reportedUnlisted.Add(item.StringTemplateId))
+                Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.Template._name} ({item.StringTemplateId}): {detail}.");
+        }
 
         private static readonly object loadLock = new object();
         static Task running;

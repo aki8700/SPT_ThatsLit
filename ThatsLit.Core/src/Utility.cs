@@ -286,6 +286,8 @@ namespace ThatsLit
 
             LightComponent light = it.GetItemComponent<LightComponent>();
             if (light == null || !light.IsActive) return;
+            if (!ThatsLitCompat.Devices.ContainsKey(it.StringTemplateId))
+                ThatsLitCompat.ReportUnlisted(it, "light or laser, not counted as switched on");
             var mode = GetDeviceMode(it.StringTemplateId, light.SelectedMode);
             result = ThatsLitCompat.DeviceMode.MergeMax(result, mode);
         }
