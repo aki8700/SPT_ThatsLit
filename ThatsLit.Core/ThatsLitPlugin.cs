@@ -355,7 +355,7 @@ namespace ThatsLit
                 if (CometLightingHandoffPatch.FindTarget() != null)
                 {
                     new CometLightingHandoffPatch().Enable();
-                    Logger.LogInfo("COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.");
+                    Logger.LogMessage("COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.");
                 }
                 else
                     Logger.LogWarning("COMET detected, but its lighting hook was not found. Both mods may delay detection in darkness. See the README section Lighting with COMET.");

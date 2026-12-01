@@ -145,7 +145,7 @@ Custom lights, lasers, NVGs, and thermal optics/goggles from other mods can be r
 
 For COMET 1.0.0 through 1.2.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md)
 
-COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. From 1.4100.1, That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players when ThatsLit.Sync is missing on the AI host. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.2.0/Client/LocalExposureAdapter.cs)
+COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. From 1.4100.1, That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players on a headless AI host without ThatsLit.Sync. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.2.0/Client/LocalExposureAdapter.cs)
 
 | Which mod should handle lighting for human players? | Settings |
 | --- | --- |
