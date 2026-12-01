@@ -2,7 +2,6 @@ using SPT.Reflection.Patching;
 using EFT;
 using HarmonyLib;
 using System;
-using System.Linq.Expressions;
 using System.Reflection;
 
 namespace ThatsLit
@@ -26,10 +25,7 @@ namespace ThatsLit
         protected override MethodBase GetTargetMethod()
         {
             var target = FindTarget();
-            var enemy = Expression.Parameter(typeof(object));
-            var enemyType = target.GetParameters()[0].ParameterType;
-            enemyInfoOf = Expression.Lambda<Func<object, EnemyInfo>>(
-                Expression.PropertyOrField(Expression.Convert(enemy, enemyType), "EnemyInfo"), enemy).Compile();
+            enemyInfoOf = SainEnemy.EnemyInfoGetter(target.GetParameters()[0].ParameterType);
             return target;
         }
 

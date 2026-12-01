@@ -51,7 +51,7 @@ namespace ThatsLit
             && info.Person != null
             && ThatsLitPlugin.EnabledLighting.Value
             && TryGetTarget(info, out var player, out _)
-            && player.PlayerLitScoreProfile != null;
+            && player.PlayerLitScoreProfile?.HasScore == true;
 
         [ThreadStatic] internal static BotOwner _lastThresholdBot;
         [ThreadStatic] internal static int _lastThresholdFrame;

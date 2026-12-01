@@ -256,6 +256,7 @@ namespace ThatsLit
             if (cam) cam.enabled = !toggle;
             if (display) display.enabled = !toggle;
             PlayerLitScoreProfile.IsProxy = toggle;
+            PlayerLitScoreProfile.HasScore = false;
             if (toggle)
             {
                 _readbackGeneration++;
@@ -840,6 +841,7 @@ namespace ThatsLit
 
             if (!PlayerLitScoreProfile.IsProxy)
             {
+                PlayerLitScoreProfile.HasScore = gameworld.ScoreCalculator != null;
                 ThatsLitAPI.OnPlayerBrightnessScoreCalculatedDirect?.Invoke(this, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
                 ThatsLitAPI.OnPlayerBrightnessScoreCalculated?.Invoke(Player, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
             }

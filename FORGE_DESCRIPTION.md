@@ -123,7 +123,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ### Installation & Fika
 
 #### Single-Player (Solo SPT 4.1.x)
-1. Download **`ThatsLit_1.4100.2_SPT4.1.zip`**.
+1. Download **`ThatsLit_1.4100.3_SPT4.1.zip`**.
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.
@@ -142,6 +142,14 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 Custom lights, lasers, NVGs, and thermal optics/goggles from other mods can be registered by dropping any `*.thatslitcompat.json` file anywhere inside `BepInEx\plugins\`. Refer to `default.thatslitcompat.json`, `empty.thatslitcompat.json`, and `That's Lit Compat Guide.md` included in the zip.
 
 Since 1.4100.2, night vision and thermal goggles without an entry use the generic vanilla values for their type. Lights, lasers, and night vision or thermal scopes still need an entry. The BepInEx log names each unlisted item once per game session (`No thatslitcompat entry for ...`).
+
+### SAIN
+
+SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it from your brightness. From 1.4100.3, That's Lit removes SAIN's night delay for each human player it has brightness for, so darkness is judged once. Bots therefore spot you sooner at night than in earlier versions. To tune it, use **Final Impact Scale (Slower)** in F12.
+
+- SAIN's light effects stay: your white light, laser, or IR device still speeds up detection, and so does a bot's own light when you are in its range.
+- SAIN still applies its weather modifier, because That's Lit does not model fog or rain. SAIN's night vision distance is unchanged.
+- SAIN still applies its night delay to AI targets, to maps without That's Lit brightness, and to human players without it, such as Fika players on a headless AI host without ThatsLit.Sync.
 
 ### COMET
 

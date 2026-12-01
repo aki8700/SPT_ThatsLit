@@ -25,7 +25,7 @@ namespace ThatsLit
         public const int TarkovVersion = 40743;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "That's Lit";
-        public const string ModVersion = "1.4100.2";
+        public const string ModVersion = "1.4100.3";
         public const string SPTGUID = "com.SPT.core";
         public const string SPTVersion = "4.1.0";
         private static long modVersionComparable;
@@ -347,6 +347,16 @@ namespace ThatsLit
             new ExtraVisibleDistancePatch().Enable();
             new InitiateShotMonitor().Enable();
             new BlindFirePatch().Enable();
+            if (SAINLoaded)
+            {
+                if (SainNightHandoffPatch.FindTarget() != null)
+                {
+                    new SainNightHandoffPatch().Enable();
+                    Logger.LogMessage("SAIN detected: That's Lit replaces SAIN's night sight delay for the human players it has brightness for.");
+                }
+                else
+                    Logger.LogWarning("SAIN detected, but its night sight hook was not found. Darkness may delay detection twice. See the README section Lighting with SAIN.");
+            }
             if (Chainloader.PluginInfos.ContainsKey(CometLightingHandoffPatch.CometGuid))
             {
                 if (CometLightingHandoffPatch.FindTarget() != null)

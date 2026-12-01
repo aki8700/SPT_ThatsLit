@@ -9,6 +9,8 @@ namespace ThatsLit
     public class PlayerLitScoreProfile : IDisposable
     {
         public bool IsProxy { get; set; }
+        // True once frame0 holds a real score: sampled locally, or received for a proxy.
+        internal bool HasScore;
         internal float lum3s, lum1s, lum10s;
         public FrameStats frame0, frame1, frame2, frame3, frame4, frame5;
         internal float detailBonusSmooth;

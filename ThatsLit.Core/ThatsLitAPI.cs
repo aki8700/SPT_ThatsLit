@@ -42,6 +42,7 @@ namespace ThatsLit
 
             player.PlayerLitScoreProfile.frame0.multiFrameLitScore = score;
             player.PlayerLitScoreProfile.frame0.ambienceScore = ambienceScore;
+            player.PlayerLitScoreProfile.HasScore = true;
         }
         public static bool TrySetProxyBrightnessStateDirect(ThatsLitPlayer player, float score, float ambienceScore, float litScoreFactor, float baseAmbienceScore)
         {
@@ -52,6 +53,7 @@ namespace ThatsLit
 
             player.PlayerLitScoreProfile.frame0.multiFrameLitScore = score;
             player.PlayerLitScoreProfile.frame0.ambienceScore = ambienceScore;
+            player.PlayerLitScoreProfile.HasScore = true;
             player.PlayerLitScoreProfile.frame0.baseAmbienceScore = baseAmbienceScore;
             player.PlayerLitScoreProfile.litScoreFactor = litScoreFactor;
             return true;
