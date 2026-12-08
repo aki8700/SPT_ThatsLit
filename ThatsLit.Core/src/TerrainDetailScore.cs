@@ -1,6 +1,8 @@
+using System;
+
 namespace ThatsLit
 {
-    public struct TerrainDetailScore
+    public struct TerrainDetailScore : IEquatable<TerrainDetailScore>
     {
         public bool cached;
         public float prone;
@@ -13,12 +15,16 @@ namespace ThatsLit
             regular = item3;
         }
 
-        public override bool Equals(object obj)
+        public bool Equals(TerrainDetailScore other)
         {
-            return obj is TerrainDetailScore other &&
-                   cached == other.cached &&
+            return cached == other.cached &&
                    prone == other.prone &&
                    regular == other.regular;
+        }
+
+        public override bool Equals(object obj)
+        {
+            return obj is TerrainDetailScore other && Equals(other);
         }
 
         public override int GetHashCode()
@@ -29,6 +35,10 @@ namespace ThatsLit
             hashCode = hashCode * -1521134295 + regular.GetHashCode();
             return hashCode;
         }
+
+        public static bool operator ==(TerrainDetailScore left, TerrainDetailScore right) => left.Equals(right);
+
+        public static bool operator !=(TerrainDetailScore left, TerrainDetailScore right) => !left.Equals(right);
 
         public void Deconstruct(out bool item1, out float item2, out float item3)
         {
@@ -42,7 +52,7 @@ namespace ThatsLit
             return (value.cached, value.prone, value.regular);
         }
 
-        public static implicit operator TerrainDetailScore((bool, float, float, float, float) value)
+        public static implicit operator TerrainDetailScore((bool, float, float) value)
         {
             return new TerrainDetailScore(value.Item1, value.Item2, value.Item3);
         }

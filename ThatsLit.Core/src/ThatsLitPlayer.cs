@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Text;
 using Comfort.Common;
 using EFT;
 using EFT.Ballistics;
@@ -33,7 +34,7 @@ namespace ThatsLit
         public PlayerDebugInfo DebugInfo { get; internal set; }
         public LightAndLaserState LightAndLaserState { get; internal set; }
         float setupTime;
-        float lastCheckedLights;
+        float lastCheckedLights = float.NegativeInfinity;
         public RaidSettings ActiveRaidSettings => gameworld?.activeRaidSettings;
         public Player Player { get; internal set; }
         public float fog, rain, cloud;
@@ -81,6 +82,17 @@ namespace ThatsLit
         float _lastCamRenderShadow;
         int _camWakeSweepRemaining = 6;
         int _camWarmupRemaining = 6;
+
+        static readonly WaitForSeconds[] PeekWaits = new WaitForSeconds[]
+        {
+            new WaitForSeconds(1.0f),
+            new WaitForSeconds(1.5f),
+            new WaitForSeconds(2.0f),
+            new WaitForSeconds(2.5f),
+            new WaitForSeconds(3.0f),
+            new WaitForSeconds(3.5f),
+            new WaitForSeconds(4.0f),
+        };
 
         void ResetCameraCacheState()
         {
@@ -131,10 +143,12 @@ namespace ThatsLit
             if (opticCamera != null
              && prefab == null)
             {
+                bool wasActive = opticCamera.gameObject.activeSelf;
                 opticCamera.gameObject.SetActive(false);
                 prefab = GameObject.Instantiate<Camera>(opticCamera);
-                opticCamera.gameObject.SetActive(true);
+                opticCamera.gameObject.SetActive(wasActive);
                 prefab.gameObject.name = "That's Lit Camera (Prefab)";
+                prefab.targetTexture = null;
                 foreach (var c in prefab.gameObject.GetComponents<MonoBehaviour>())
                 switch (c) {
                     case VolumetricLightRenderer volumetricLightRenderer:
@@ -208,7 +222,11 @@ namespace ThatsLit
                 cam.targetTexture = rt;
                 cam.gameObject.SetActive(true);
             }
-            else cam.enabled = true;
+            else
+            {
+                cam.targetTexture = rt;
+                cam.enabled = true;
+            }
             ResetCameraCacheState();
 
 
@@ -273,6 +291,14 @@ namespace ThatsLit
         internal void ToggleBrightnessProxy (bool toggle)
         {
             IsBrightnessProxyRequested = toggle;
+            if (!toggle && PlayerLitScoreProfile == null)
+            {
+                if (cam) cam.enabled = false;
+                if (display) display.enabled = false;
+                if (!Application.isBatchMode && ThatsLitPlugin.EnabledLighting.Value)
+                    MaybeEnableBrightness();
+                return;
+            }
             if (PlayerLitScoreProfile == null) PlayerLitScoreProfile = new PlayerLitScoreProfile(this);
             if (cam) cam.enabled = !toggle;
             if (display) display.enabled = !toggle && ThatsLitPlugin.DebugTexture.Value;
@@ -289,7 +315,7 @@ namespace ThatsLit
                 PlayerLitScoreProfile.frame0 = default;
                 PlayerLitScoreProfile.litScoreFactor = 0f;
             }
-            else if (Application.isBatchMode || !ThatsLitPlugin.EnabledLighting.Value)
+            else if (Application.isBatchMode || !ThatsLitPlugin.EnabledLighting.Value || gameworld?.ScoreCalculator == null)
             {
                 if (cam) cam.enabled = false;
                 if (display) display.enabled = false;
@@ -329,7 +355,9 @@ namespace ThatsLit
         {
             if (!IsTerrainProxyRequested) return false;
             if (TerrainDetails != null) return TerrainDetails.IsProxy;
-            if (!ThatsLitPlugin.EnabledGrasses.Value || gameworld == null || gameworld.terrainDetailsUnavailable)
+            if (!ThatsLitPlugin.EnabledGrasses.Value || gameworld == null)
+                return false;
+            if (gameworld.terrainDetailsUnavailable && !Application.isBatchMode)
                 return false;
             TerrainDetails = new PlayerTerrainDetailsProfile() { IsProxy = true };
             return true;
@@ -408,8 +436,7 @@ namespace ThatsLit
                     {
                         gameworld.CheckTerrainDetails(bodyPos, TerrainDetails);
                         if (gameworld.terrainDetailsUnavailable && !IsTerrainProxyRequested) TerrainDetails = null;
-                        ThatsLitAPI.OnPlayerSurroundingTerrainSampledDirect?.Invoke(this);
-                        ThatsLitAPI.OnPlayerSurroundingTerrainSampled?.Invoke(this.Player);
+                        ThatsLitAPI.InvokePlayerSurroundingTerrainSampled(this);
                         if (ThatsLitPlugin.TerrainInfo.Value && TerrainDetails != null)
                         {
                             var score = gameworld.CalculateDetailScore(TerrainDetails, Vector3.zero, 0, 0);
@@ -479,7 +506,7 @@ namespace ThatsLit
                 }
 
                 if (PlayerLitScoreProfile == null || PlayerLitScoreProfile.IsProxy || gameworld?.ScoreCalculator == null
-                 || cam == null || Application.isBatchMode) // a non-proxy profile without a camera (e.g. headless) has nothing to render
+                 || cam == null || rt == null || Application.isBatchMode) // a non-proxy profile without a camera/RT (e.g. headless) has nothing to render
                 {
                     return;
                 }
@@ -488,28 +515,21 @@ namespace ThatsLit
                 // Remember that proxies also have a PlayerLitScoreProfile
 
                 // 1. Always read back the previously rendered frame before deciding whether to render again.
-                if (gquReq.done && rt != null)
+                if (gquReq.done && _hasUnreadRender)
                 {
-                    if (_hasUnreadRender)
+                    _hasUnreadRender = false;
+                    if (ThatsLitPlugin.DebugTexture.Value
+                        && display?.enabled == true
+                        && slowRT != null
+                        && Time.time >= _nextDebugCopyTime)
                     {
-                        _hasUnreadRender = false;
-                        if (ThatsLitPlugin.DebugTexture.Value
-                            && display?.enabled == true
-                            && slowRT != null
-                            && Time.time >= _nextDebugCopyTime)
-                        {
-                            Graphics.CopyTexture(rt, slowRT);
-                            _nextDebugCopyTime = Time.time + 0.5f;
-                        }
-                        if (_readbackCallback == null) _readbackCallback = OnReadbackComplete;
-                        _pendingReadbackGen = _readbackGeneration;
-                        _pendingReadbackAngle = _renderedAngleIndex;
-                        gquReq = AsyncGPUReadback.Request(rt, 0, _readbackCallback);
+                        Graphics.CopyTexture(rt, slowRT);
+                        _nextDebugCopyTime = Time.time + 0.5f;
                     }
-                    else if (cam?.enabled == false)
-                    {
-                        DisposeObserved();
-                    }
+                    if (_readbackCallback == null) _readbackCallback = OnReadbackComplete;
+                    _pendingReadbackGen = _readbackGeneration;
+                    _pendingReadbackAngle = _renderedAngleIndex;
+                    gquReq = AsyncGPUReadback.Request(rt, 0, _readbackCallback);
                 }
 
                 // 2. Dynamic 6-angle camera scheduling: reuse cached 6-angle pixel counts on skipped frames
@@ -753,7 +773,7 @@ namespace ThatsLit
             ThatsLitPlugin.swFUpdate.MaybeResume();
             try
             {
-                if (ThatsLitPlugin.BotLookDirectionTweaks.Value == false
+                if (!ThatsLitPlugin.EnableNearestBotSteering.Value
                  || Player == null
                  || Player.HealthController?.IsAlive == false
                  || gameworld == null
@@ -767,8 +787,7 @@ namespace ThatsLit
                     return;
                 }
                 Player nearestBotPlayer = lastNearest.GetPlayer;
-                if (ThatsLitPlugin.EnableNearestBotSteering.Value
-                 && nearestBotPlayer != null
+                if (nearestBotPlayer != null
                  && nearestBotPlayer.isActiveAndEnabled
                  && nearestBotPlayer.MainParts != null
                  && nearestBotPlayer.MainParts.TryGetValue(BodyPartType.head, out var botHeadPart)
@@ -816,6 +835,7 @@ namespace ThatsLit
                     }
 
                     if (!nearestBotPlayer.IsSprintEnabled
+                     && lastNearest.isActiveAndEnabled
                     //  && lastNearest.Steering.SteeringMode == EBotSteering.ToMovingDirection
                      && !(nearestBotGoalEnemy != null && Time.time - nearestBotGoalEnemy.TimeLastSeenReal < 10f)
                      && Time.time - throttler.lastSideLook > 10f)
@@ -862,7 +882,7 @@ namespace ThatsLit
             Vector3 lookDirection = bot.LookDirection;
             Vector3 dir = lookDirection.RotateAroundPivot(Vector3.up, Quaternion.Euler(0f, UnityEngine.Random.Range(-180f, 180f), 0f));
             bot.Steering?.LookToDirection(dir);
-            yield return new WaitForSeconds(UnityEngine.Random.Range(1, 4f));
+            yield return PeekWaits[UnityEngine.Random.Range(0, PeekWaits.Length)];
             if (bot == null || bot.IsDead) yield break;
             bot.Steering?.LookToMovingDirection();
         }
@@ -919,8 +939,7 @@ namespace ThatsLit
                 if (gameworld.ScoreCalculator != null && PlayerLitScoreProfile.hasAnyPixelSample)
                 {
                     PlayerLitScoreProfile.HasScore = true;
-                    ThatsLitAPI.OnPlayerBrightnessScoreCalculatedDirect?.Invoke(this, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
-                    ThatsLitAPI.OnPlayerBrightnessScoreCalculated?.Invoke(Player, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
+                    ThatsLitAPI.InvokePlayerBrightnessScoreCalculated(this, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
                 }
                 else
                 {
@@ -936,17 +955,31 @@ namespace ThatsLit
         int _pendingReadbackGen;
         void OnReadbackComplete (AsyncGPUReadbackRequest req)
         {
-            DisposeObserved();
             // Stale callbacks (component destroyed, brightness disabled, re-enabled, or switched to proxy while the readback was in flight)
             // are dropped so an old frame can never feed a new profile.
-            if (_destroyed || req.hasError || _pendingReadbackGen != _readbackGeneration) return;
+            if (_destroyed || req.hasError || _pendingReadbackGen != _readbackGeneration)
+            {
+                DisposeObserved();
+                return;
+            }
             var profile = PlayerLitScoreProfile;
-            if (profile == null || profile.IsProxy) return;
+            if (profile == null || profile.IsProxy)
+            {
+                DisposeObserved();
+                return;
+            }
 
             ThatsLitPlugin.swScoreCalc.MaybeResume();
             try
             {
-                observed = new Unity.Collections.NativeArray<Color32>(req.GetData<Color32>(), Unity.Collections.Allocator.Persistent);
+                profile.CountingJobHandle.Complete();
+                var src = req.GetData<Color32>();
+                if (!observed.IsCreated || observed.Length != src.Length)
+                {
+                    if (observed.IsCreated) observed.Dispose();
+                    observed = new Unity.Collections.NativeArray<Color32>(src.Length, Unity.Collections.Allocator.Persistent, Unity.Collections.NativeArrayOptions.UninitializedMemory);
+                }
+                Unity.Collections.NativeArray<Color32>.Copy(src, observed);
                 profile.pendingCountAngleIndex = _pendingReadbackAngle;
                 gameworld?.ScoreCalculator?.PreCalculate(profile, observed, Utility.GetInGameDayTime());
             }
@@ -1099,14 +1132,6 @@ namespace ThatsLit
             return false;
         }
 
-        void HandleConfigEvents (bool enable)
-        {
-            if (enable)
-                ThatsLitPlugin.DebugTexture.SettingChanged += HandleDebugTextureSettingChanged;
-            else
-                ThatsLitPlugin.DebugTexture.SettingChanged -= HandleDebugTextureSettingChanged;
-        }
-
         private void HandleDebugTextureSettingChanged(object sender, EventArgs e)
         {
             if (_destroyed
@@ -1138,6 +1163,14 @@ namespace ThatsLit
             display.enabled = true;
         }
 
+        private void OnDisable()
+        {
+            _readbackGeneration++;
+            DisposeObserved();
+            if (cam) cam.enabled = false;
+            if (display) display.enabled = false;
+        }
+
         private void OnDestroy()
         {
             _destroyed = true;
@@ -1147,8 +1180,19 @@ namespace ThatsLit
             DisposeObserved();
             PlayerLitScoreProfile?.DisposeBuffers();
             DisableBrightness();
-            if (display) GameObject.Destroy(display.gameObject);
-            if (cam) GameObject.Destroy(cam.gameObject);
+            PlayerLitScoreProfile = null;
+            if (display)
+            {
+                display.texture = null;
+                GameObject.Destroy(display.gameObject);
+                display = null;
+            }
+            if (cam)
+            {
+                cam.targetTexture = null;
+                GameObject.Destroy(cam.gameObject);
+                cam = null;
+            }
             if (rt) { rt.Release(); UnityEngine.Object.Destroy(rt); rt = null; }
             if (slowRT) { UnityEngine.Object.Destroy(slowRT); slowRT = null; }
             if (gameworld?.AllThatsLitPlayers != null && !ReferenceEquals(Player, null)) gameworld.AllThatsLitPlayers.Remove(Player);
@@ -1156,7 +1200,11 @@ namespace ThatsLit
         float litFactorSample, ambScoreSample;
         static float benchmarkSampleSeenCoef, benchmarkSampleEncountering, benchmarkSampleExtraVisDis, benchmarkSampleScoreCalculator, benchmarkSampleUpdate, benchmarkSampleFUpdate, benchmarkSampleFoliageCheck, benchmarkSampleTerrainCheck, benchmarkSampleGUI, benchmarkSampleBlindFire;
         int guiFrame;
-        string infoCache1, infoCache2, infoCacheBenchmark;
+        int _lastFontSizeOverride = -1;
+        float _nextDebugGuiTime;
+        bool _refreshDebugGui;
+        string infoCache1, infoCache2, infoCacheBenchmark, _debugTerrainDetailsCache;
+        StringBuilder _debugTerrainSb;
 
         void OnGUIInfo ()
         {
@@ -1236,26 +1284,29 @@ namespace ThatsLit
 
         private void OnGUI()
         {
-            if (Player?.IsYourPlayer != true)
+            if (!ThatsLitPlugin.EnabledMod.Value || Player?.IsYourPlayer != true)
                 return;
 
+            int fontSizeOverride = ThatsLitPlugin.InfoFontSizeOverride.Value;
             if (style == null)
             {
                 style = new GUIStyle(GUI.skin.label)
                 {
                     alignment = TextAnchor.MiddleLeft
                 };
-                if (ThatsLitPlugin.InfoFontSizeOverride.Value != 0) style.fontSize = ThatsLitPlugin.InfoFontSizeOverride.Value;
+                _lastFontSizeOverride = -1;
             }
-            if (style.fontSize != ThatsLitPlugin.InfoFontSizeOverride.Value)
+            if (_lastFontSizeOverride != fontSizeOverride)
             {
-                if (ThatsLitPlugin.InfoFontSizeOverride.Value != 0)
-                    style.fontSize = ThatsLitPlugin.InfoFontSizeOverride.Value;
-                else
-                    style.fontSize = GUI.skin.label.fontSize;
+                _lastFontSizeOverride = fontSizeOverride;
+                style.fontSize = fontSizeOverride != 0 ? fontSizeOverride : GUI.skin.label.fontSize;
             }
 
             bool layoutCall = guiFrame < Time.frameCount;
+            _refreshDebugGui = layoutCall && Time.unscaledTime >= _nextDebugGuiTime;
+            if (_refreshDebugGui)
+                _nextDebugGuiTime = Time.unscaledTime + 0.1f;
+
             ThatsLitPlugin.swGUI.MaybeResume();
             try
             {
@@ -1271,7 +1322,7 @@ namespace ThatsLit
                 poseFactor += 0.05f; // base -> prone -> 0.05f, crouch -> 0.45f
 
                 OnGUIInfo();
-                ThatsLitAPI.OnMainPlayerGUI?.Invoke();
+                ThatsLitAPI.InvokeMainPlayerGUI(this);
 
                 if (!ThatsLitPlugin.DebugInfo.Value || DebugInfo == null)
                 {
@@ -1282,7 +1333,7 @@ namespace ThatsLit
                 float rain = WeatherController.Instance?.WeatherCurve?.Rain ?? 0;
                 float cloud = WeatherController.Instance?.WeatherCurve?.Cloudiness ?? 0;
                 
-                if (layoutCall)
+                if (_refreshDebugGui || infoCache1 == null)
                     infoCache1 = $"  IMPACT: {DebugInfo.lastCalcFrom:0.000} -> {DebugInfo.lastCalcTo0:0.000} -> {DebugInfo.lastCalcTo1:0.000} -> {DebugInfo.lastCalcTo2:0.000} -> {DebugInfo.lastCalcTo3:0.000} -> {DebugInfo.lastCalcTo4:0.000} -> {DebugInfo.lastCalcTo5:0.000} -> {DebugInfo.lastCalcTo6:0.000} -> {DebugInfo.lastCalcTo7:0.000} -> {DebugInfo.lastCalcTo8:0.000}\n ({DebugInfo.lastFactor2:0.000} <- {DebugInfo.lastFactor1:0.000} <- {DebugInfo.lastScore:0.000}) AMB: {ambScoreSample:0.00} LIT: {litFactorSample:0.00} (SAMPLE)\n  AFFECTED: {DebugInfo.calced} (+{DebugInfo.calcedLastFrame})\n  ENCOUNTER: {DebugInfo.encounter}  V.HINT: { DebugInfo.vagueHint }  V.CANCEL: { DebugInfo.vagueHintCancel }  SIG.D: { DebugInfo.signalDanger }\n  LAST SHOT: { lastShotVector } { Time.time - lastShotTime:0.0}s { DebugInfo.lastEncounterShotAngleDelta }deg  -{ DebugInfo.lastEncounteringShotCutoff }x\n  LAST_PARTS: { DebugInfo.lastVisiblePartsFactor} (x9)  G.OVL: { DebugInfo.lastGlobalOverlookChance:P1}\n  V.DIS.COMP: { DebugInfo.lastDisCompThermal }(T)  { DebugInfo.lastDisCompNVG }(NVG)  { DebugInfo.lastDisCompDay }(Day)  { DebugInfo.lastDisComp }  Focus: { DebugInfo.lastNearestFocusAngleX:0.0}degX/{ DebugInfo.lastNearestFocusAngleY:0.0}degY\n  TERRAIN: { terrainScoreHintProne :0.000}/{ terrainScoreHintRegular :0.000}  3x3/5x5: { TerrainDetails?.RecentDetailCount3x3 }/{ TerrainDetails?.RecentDetailCount5x5 } (score-{ PlayerLitScoreProfile?.detailBonusSmooth:0.00})  FOLIAGE: {Foliage?.FoliageScore:0.000} ({Foliage?.FoliageCount}) (H{Foliage?.Nearest?.dis:0.00} to {Foliage?.Nearest?.name}) RAT: { DebugInfo.lastBushRat:0.00}\n  FOG: {fog:0.000} / RAIN: {rain:0.000} / CLOUD: {cloud:0.000} / TIME: {Utility.GetInGameDayTime():0.000} / WINTER: {gameworld?.IsWinter}\n  POSE: {poseFactor} SPEED: { Player.Velocity.magnitude :0.000}  INSIDE: { Time.time - lastOutside:0.000}  AMB: { ambienceShadownRating:0.000}  OVH: { overheadHaxRating:0.000}  BNKR: { bunkerTimeClamped:0.000}\n  {DebugInfo.nearestOffset}  Caution: { DebugInfo.nearestCaution } SNP: {DebugInfo.sniperHintOffset} ({DebugInfo.sniperHintChance:P1})  FL: {flashLightHit.point:000.0}  HINT:{DebugInfo.flashLightHint}\n  F.L:{DebugInfo.forceLooks}  S.L:{DebugInfo.sideLooks}\n Throttle: { cam?.enabled != true } { cameraThrottleFrequency }";
                 GUILayout.Label(infoCache1, style);
                 // GUILayout.Label(string.Format(" FOG: {0:0.000} / RAIN: {1:0.000} / CLOUD: {2:0.000} / TIME: {3:0.000} / WINTER: {4}", WeatherController.Instance?.WeatherCurve?.Fog ?? 0, WeatherController.Instance?.WeatherCurve?.Rain ?? 0, WeatherController.Instance?.WeatherCurve?.Cloudiness ?? 0, GetInGameDayTime(), isWinterCache));
@@ -1301,7 +1352,7 @@ namespace ThatsLit
 
                 if (ThatsLitPlugin.EnableBenchmark.Value)
                 {
-                    if (layoutCall)
+                    if (_refreshDebugGui || infoCacheBenchmark == null)
                         infoCacheBenchmark = $"  Update:         {benchmarkSampleUpdate,8:0.0000}\n  FUpdate:         {benchmarkSampleFUpdate,8:0.0000}\n  Foliage:        {benchmarkSampleFoliageCheck,8:0.0000}\n  Terrain:        {benchmarkSampleTerrainCheck,8:0.0000}\n  SeenCoef:       {benchmarkSampleSeenCoef,8:0.0000}\n  Encountering:   {benchmarkSampleEncountering,8:0.0000}\n  ExtraVisDis:    {benchmarkSampleExtraVisDis,8:0.0000}\n  ScoreCalculator:{benchmarkSampleScoreCalculator,8:0.0000}\n  Info(+Debug):    {benchmarkSampleGUI,8:0.0000}\n  BlindFire:    {benchmarkSampleBlindFire,8:0.0000} ms";
                     GUILayout.Label(infoCacheBenchmark, style);
                     if (Time.frameCount % 6000 == 0)
@@ -1312,13 +1363,26 @@ namespace ThatsLit
 
                 if (ThatsLitPlugin.DebugTerrain.Value && TerrainDetails?.Details5x5 != null && TerrainDetails.DetailTypeStride > 0)
                 {
-                    if (layoutCall) infoCache2 = $"  DETAIL (SAMPLE): {DebugInfo?.lastFinalDetailScoreNearest:+0.00;-0.00;+0.00} ({DebugInfo?.lastDisFactorNearest:0.000}df) 3x3: { TerrainDetails.RecentDetailCount3x3}\n  {Utility.DetermineDir(DebugInfo?.lastTriggeredDetailCoverDirNearest ?? Vector3.zero)} {DebugInfo?.lastNearest:0.00}m {DebugInfo?.lastTiltAngle} {DebugInfo?.lastRotateAngle}";
+                    if (_refreshDebugGui || infoCache2 == null)
+                    {
+                        infoCache2 = $"  DETAIL (SAMPLE): {DebugInfo?.lastFinalDetailScoreNearest:+0.00;-0.00;+0.00} ({DebugInfo?.lastDisFactorNearest:0.000}df) 3x3: { TerrainDetails.RecentDetailCount3x3}\n  {Utility.DetermineDir(DebugInfo?.lastTriggeredDetailCoverDirNearest ?? Vector3.zero)} {DebugInfo?.lastNearest:0.00}m {DebugInfo?.lastTiltAngle} {DebugInfo?.lastRotateAngle}";
+                        int startIdx = TerrainDetails.GetDetailInfoIndex(2, 2, 0, TerrainDetails.DetailTypeStride);
+                        int endIdx = Mathf.Min(TerrainDetails.GetDetailInfoIndex(3, 2, 0, TerrainDetails.DetailTypeStride), TerrainDetails.Details5x5.Length);
+                        if (_debugTerrainSb == null) _debugTerrainSb = new StringBuilder(256);
+                        _debugTerrainSb.Clear();
+                        for (int i = startIdx; i < endIdx; i++) // List the underfoot
+                        {
+                            if (TerrainDetails.Details5x5[i].casted)
+                            {
+                                if (_debugTerrainSb.Length > 0) _debugTerrainSb.Append('\n');
+                                _debugTerrainSb.Append("  ").Append(TerrainDetails.Details5x5[i].count).Append(" Detail#").Append(i).Append('(').Append(TerrainDetails.Details5x5[i].name).Append(')');
+                            }
+                        }
+                        _debugTerrainDetailsCache = _debugTerrainSb.ToString();
+                    }
                     GUILayout.Label(infoCache2, style);
-                    // GUILayout.Label(string.Format(" DETAIL (SAMPLE): {0:+0.00;-0.00;+0.00} ({1:0.000}df) 3x3: {2}", arg0: lastFinalDetailScoreNearest, lastDisFactorNearest, recentDetailCount3x3));
-                    // GUILayout.Label(string.Format(" {0} {1:0.00}m {2} {3}", Utility.DetermineDir(lastTriggeredDetailCoverDirNearest), lastNearest, lastTiltAngle, lastRotateAngle));
-                    for (int i = TerrainDetails.GetDetailInfoIndex(2, 2, 0, TerrainDetails.DetailTypeStride); i < TerrainDetails.GetDetailInfoIndex(3, 2, 0, TerrainDetails.DetailTypeStride); i++) // List the underfoot
-                        if (TerrainDetails.Details5x5[i].casted)
-                            GUILayout.Label($"  { TerrainDetails.Details5x5[i].count } Detail#{i}({ TerrainDetails.Details5x5[i].name }))", style);
+                    if (!string.IsNullOrEmpty(_debugTerrainDetailsCache))
+                        GUILayout.Label(_debugTerrainDetailsCache, style);
                     Utility.GUILayoutDrawAsymetricMeter((int)(DebugInfo.lastFinalDetailScoreNearest / 0.0999f), false, style);
                 }
             }
@@ -1347,7 +1411,7 @@ namespace ThatsLit
                 DebugInfo.lowLightPixelsRatioSample = (PlayerLitScoreProfile.frame0.RatioLowPixels + PlayerLitScoreProfile.frame1.RatioLowPixels + PlayerLitScoreProfile.frame2.RatioLowPixels + PlayerLitScoreProfile.frame3.RatioLowPixels + PlayerLitScoreProfile.frame4.RatioLowPixels + PlayerLitScoreProfile.frame5.RatioLowPixels) / 6f;
                 DebugInfo.darkPixelsRatioSample = (PlayerLitScoreProfile.frame0.RatioDarkPixels + PlayerLitScoreProfile.frame1.RatioDarkPixels + PlayerLitScoreProfile.frame2.RatioDarkPixels + PlayerLitScoreProfile.frame3.RatioDarkPixels + PlayerLitScoreProfile.frame4.RatioDarkPixels + PlayerLitScoreProfile.frame5.RatioDarkPixels) / 6f;
             }
-            if (guiFrame < Time.frameCount) infoCache = $"  PIXELS: {DebugInfo.shinePixelsRatioSample * 100:000}% - {DebugInfo.highLightPixelsRatioSample * 100:000}% - {DebugInfo.highMidLightPixelsRatioSample * 100:000}% - { DebugInfo.midLightPixelsRatioSample * 100:000}% - {DebugInfo.midLowLightPixelsRatioSample * 100:000}% - {DebugInfo.lowLightPixelsRatioSample * 100:000}% | {DebugInfo.darkPixelsRatioSample * 100:000}% (AVG Sample)\n  AvgLum: {PlayerLitScoreProfile.frame0.avgLum:0.000}  AvgLumMF: {PlayerLitScoreProfile.frame0.avgLumMultiFrames:0.000} / {gameworld?.ScoreCalculator?.GetMinAmbianceLum():0.000} ~ {gameworld?.ScoreCalculator?.GetMaxAmbianceLum():0.000} ({gameworld?.ScoreCalculator?.GetAmbianceLumRange():0.000})\n   Sun: {gameworld?.ScoreCalculator?.sunLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxSunlightScore():0.000}, Moon: {gameworld?.ScoreCalculator?.moonLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxMoonlightScore():0.000}\n  SCORE : {DebugInfo.scoreRawBase:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw0:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw1:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw2:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw3:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw4:＋0.00;－0.00;+0.00} (SAMPLE)";            
+            if (_refreshDebugGui || infoCache == null) infoCache = $"  PIXELS: {DebugInfo.shinePixelsRatioSample * 100:000}% - {DebugInfo.highLightPixelsRatioSample * 100:000}% - {DebugInfo.highMidLightPixelsRatioSample * 100:000}% - { DebugInfo.midLightPixelsRatioSample * 100:000}% - {DebugInfo.midLowLightPixelsRatioSample * 100:000}% - {DebugInfo.lowLightPixelsRatioSample * 100:000}% | {DebugInfo.darkPixelsRatioSample * 100:000}% (AVG Sample)\n  AvgLum: {PlayerLitScoreProfile.frame0.avgLum:0.000}  AvgLumMF: {PlayerLitScoreProfile.frame0.avgLumMultiFrames:0.000} / {gameworld?.ScoreCalculator?.GetMinAmbianceLum():0.000} ~ {gameworld?.ScoreCalculator?.GetMaxAmbianceLum():0.000} ({gameworld?.ScoreCalculator?.GetAmbianceLumRange():0.000})\n   Sun: {gameworld?.ScoreCalculator?.sunLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxSunlightScore():0.000}, Moon: {gameworld?.ScoreCalculator?.moonLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxMoonlightScore():0.000}\n  SCORE : {DebugInfo.scoreRawBase:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw0:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw1:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw2:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw3:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw4:＋0.00;－0.00;+0.00} (SAMPLE)";            
             GUILayout.Label(infoCache, style);
 
             Utility.GUILayoutDrawAsymetricMeter((int)(PlayerLitScoreProfile.frame0.score / 0.0999f), false, style);

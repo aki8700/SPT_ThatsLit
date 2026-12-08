@@ -31,6 +31,8 @@ namespace ThatsLit.Sync
         {
             if (reader == null || reader.AvailableBytes < PayloadSize)
             {
+                if (reader != null && reader.AvailableBytes > 0)
+                    reader.SkipBytes(reader.AvailableBytes);
                 version = 0;
                 netId = 0;
                 return;

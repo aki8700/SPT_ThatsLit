@@ -1,6 +1,5 @@
 using Comfort.Common;
 using EFT;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace ThatsLit
@@ -16,11 +15,15 @@ namespace ThatsLit
                     Object.Destroy(ThatsLitGameWorld);
                 ThatsLitGameWorld = null;
             }
-            else if (ThatsLitGameWorld == null || ThatsLitGameWorld.gameObject != gameWorld.gameObject)
+            else if (ThatsLitGameWorld == null)
             {
-                if (ThatsLitGameWorld != null)
-                    Object.Destroy(ThatsLitGameWorld);
                 ThatsLitGameWorld = gameWorld.GetOrAddComponent<ThatsLitGameworld>();
+            }
+            else if (ThatsLitGameWorld.gameObject != gameWorld.gameObject)
+            {
+                Object.Destroy(ThatsLitGameWorld);
+                ThatsLitGameWorld = null;
+                return;
             }
         }
 

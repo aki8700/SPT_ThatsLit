@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
@@ -12,32 +13,79 @@ namespace ThatsLit.Patches.Vision
     public class EncounteringPatch : ModulePatch
     {
         private static readonly AccessTools.FieldRef<BotAimingData, int> _nextShotMissCountRef
-            = AccessTools.FieldRefAccess<BotAimingData, int>("_nextShotMissCount");
+            = TryCreateFieldRef<BotAimingData, int>("_nextShotMissCount");
 
         internal static readonly AccessTools.FieldRef<BotAimingData, float> NextAimingDelayRef
-            = CreateNextAimingDelayRef();
+            = TryCreateFieldRef<BotAimingData, float>("_nextAimingDelay");
 
         private static readonly AccessTools.FieldRef<EnemyInfo, EnemyVision> _enemyVisionRef
-            = AccessTools.FieldRefAccess<EnemyInfo, EnemyVision>("_enemyVision");
+            = TryCreateFieldRef<EnemyInfo, EnemyVision>("_enemyVision");
         private static readonly AccessTools.FieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>> _allPartsVisionRef
-            = AccessTools.FieldRefAccess<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>>("_allPartsVision");
+            = TryCreateFieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>>("_allPartsVision");
 
-        private static AccessTools.FieldRef<BotAimingData, float> CreateNextAimingDelayRef()
+        private static readonly ConditionalWeakTable<BotAimingData, object> _delayedAimings
+            = new ConditionalWeakTable<BotAimingData, object>();
+        private static readonly object _delayMarker = new object();
+
+        private const int ThrottlerPruneThreshold = 256;
+        private const float ThrottlerPruneIntervalSec = 60f;
+        private const float ThrottlerStaleAgeSec = 60f;
+        private static float _lastThrottlerPruneTime;
+        private static readonly List<string> _staleThrottlerKeys = new List<string>(64);
+
+        private static AccessTools.FieldRef<TOwner, TField> TryCreateFieldRef<TOwner, TField>(string fieldName)
         {
             try
             {
-                if (AccessTools.Field(typeof(BotAimingData), "_nextAimingDelay") == null)
+                if (AccessTools.Field(typeof(TOwner), fieldName) == null)
                 {
-                    ThatsLit.Logger.LogWarning("[That's Lit] BotAimingData._nextAimingDelay field not found; aiming delay preservation and SAIN reset hook disabled.");
+                    ThatsLit.Logger.LogWarning($"[That's Lit] {typeof(TOwner).Name}.{fieldName} field not found; related hook disabled.");
                     return null;
                 }
-                return AccessTools.FieldRefAccess<BotAimingData, float>("_nextAimingDelay");
+                return AccessTools.FieldRefAccess<TOwner, TField>(fieldName);
             }
             catch (Exception ex)
             {
-                ThatsLit.Logger.LogWarning($"[That's Lit] Failed to bind BotAimingData._nextAimingDelay: {ex.Message}");
+                ThatsLit.Logger.LogWarning($"[That's Lit] Failed to bind {typeof(TOwner).Name}.{fieldName}: {ex.Message}");
                 return null;
             }
+        }
+
+        private static bool IsFinite(Vector3 v)
+        {
+            return !float.IsNaN(v.x) && !float.IsInfinity(v.x)
+                && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
+                && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+        }
+
+        private static void PruneSingleIdThrottlersIfNeeded(Dictionary<string, ThatsLitGameworld.SingleIdThrottler> throttlers, float now)
+        {
+            if (throttlers == null || throttlers.Count <= ThrottlerPruneThreshold)
+                return;
+            if (now - _lastThrottlerPruneTime < ThrottlerPruneIntervalSec)
+                return;
+
+            _lastThrottlerPruneTime = now;
+            _staleThrottlerKeys.Clear();
+            foreach (var kv in throttlers)
+            {
+                var t = kv.Value;
+                if (now - t.lastAddedDangerPoint > ThrottlerStaleAgeSec
+                 && now - t.lastSideLook > ThrottlerStaleAgeSec
+                 && now - t.lastForceLook > ThrottlerStaleAgeSec)
+                {
+                    _staleThrottlerKeys.Add(kv.Key);
+                }
+            }
+
+            for (int i = 0; i < _staleThrottlerKeys.Count; i++)
+                throttlers.Remove(_staleThrottlerKeys[i]);
+            _staleThrottlerKeys.Clear();
+        }
+
+        internal static bool ConsumeDelayedAimingMark(BotAimingData aiming)
+        {
+            return aiming != null && _delayedAimings.Remove(aiming);
         }
 
         /// <summary>
@@ -48,7 +96,7 @@ namespace ThatsLit.Patches.Vision
         /// </summary>
         private static void SuppressCancelledVision(EnemyInfo enemyInfo)
         {
-            var ev = _enemyVisionRef(enemyInfo);
+            var ev = _enemyVisionRef != null ? _enemyVisionRef(enemyInfo) : null;
             if (ev != null)
             {
                 ev.VisibleType = EEnemyPartVisibleType.NotVisible; // setter also sets Visible = false
@@ -56,7 +104,7 @@ namespace ThatsLit.Patches.Vision
             }
             enemyInfo.SetCanShoot(false);
 
-            var parts = _allPartsVisionRef(enemyInfo);
+            var parts = _allPartsVisionRef != null ? _allPartsVisionRef(enemyInfo) : null;
             if (parts == null) return;
             foreach (var pv in parts.Values)
             {
@@ -72,17 +120,24 @@ namespace ThatsLit.Patches.Vision
         {
             if (aim == null || minMiss <= 0)
                 return;
-            if (aim is BotAimingData bad && _nextShotMissCountRef(bad) >= minMiss)
+            if (aim is BotAimingData bad && _nextShotMissCountRef != null && _nextShotMissCountRef(bad) >= minMiss)
                 return;
             aim.NextShotMiss(minMiss);
         }
 
         private static void EnsureNextAimingDelayAtLeast(IBotAiming aim, float minDelay)
         {
-            if (aim == null || minDelay <= 0f)
+            if (aim == null || float.IsNaN(minDelay) || float.IsInfinity(minDelay) || minDelay <= 0f)
                 return;
-            if (aim is BotAimingData bad && NextAimingDelayRef != null && NextAimingDelayRef(bad) >= minDelay)
+            if (aim is BotAimingData bad)
+            {
+                if (NextAimingDelayRef != null && NextAimingDelayRef(bad) >= minDelay)
+                    return;
+                aim.SetNextAimingDelay(minDelay);
+                if (ThatsLitPlugin.SAINLoaded)
+                    _delayedAimings.GetValue(bad, _ => _delayMarker);
                 return;
+            }
             aim.SetNextAimingDelay(minDelay);
         }
 
@@ -151,15 +206,34 @@ namespace ThatsLit.Patches.Vision
 
                 Vector3 botLookDir = botPlayer.LookDirection;
                 Vector3 botEyeToPlayerBody = playerBody.Position - botHead.Position;
-                Vector3 botEyeToLastSeenPos = __instance.EnemyLastPositionReal - botHead.Position;
-                float distance = botEyeToPlayerBody.magnitude;
-                var visionDeviation = Vector3.Angle(botLookDir, botEyeToPlayerBody);
-                var visionDeviationToLast = Vector3.Angle(botEyeToPlayerBody, botEyeToLastSeenPos);
-                if (!__instance.HaveSeen)
-                    visionDeviationToLast = 180f;
+                float eyeToBodySqrMag = botEyeToPlayerBody.sqrMagnitude;
+                if (!IsFinite(botLookDir)
+                 || float.IsNaN(eyeToBodySqrMag)
+                 || float.IsInfinity(eyeToBodySqrMag)
+                 || eyeToBodySqrMag <= 1e-6f)
+                    return true;
 
-                float sinceLastSeen = Time.time - __instance.PersonalSeenTime;
-                float knownPosDelta = (__instance.Person.Position - __instance.EnemyLastPosition).magnitude;
+                float distance = Mathf.Sqrt(eyeToBodySqrMag);
+                float visionDeviation = Vector3.Angle(botLookDir, botEyeToPlayerBody);
+
+                float visionDeviationToLast = 180f;
+                if (__instance.HaveSeen)
+                {
+                    Vector3 botEyeToLastSeenPos = __instance.EnemyLastPositionReal - botHead.Position;
+                    float eyeToLastSqrMag = botEyeToLastSeenPos.sqrMagnitude;
+                    if (!float.IsNaN(eyeToLastSqrMag) && !float.IsInfinity(eyeToLastSqrMag) && eyeToLastSqrMag > 1e-6f)
+                        visionDeviationToLast = Vector3.Angle(botEyeToPlayerBody, botEyeToLastSeenPos);
+                }
+
+                float sinceLastSeen = __instance.HaveSeen
+                    ? Mathf.Max(0f, Time.time - __instance.PersonalSeenTime)
+                    : 1000f;
+
+                Vector3 knownPosVec = __instance.Person.Position - __instance.EnemyLastPosition;
+                float knownPosSqrMag = knownPosVec.sqrMagnitude;
+                float knownPosDelta = (!float.IsNaN(knownPosSqrMag) && !float.IsInfinity(knownPosSqrMag))
+                    ? Mathf.Sqrt(knownPosSqrMag)
+                    : 0f;
 
                 float GetSurpriseChanceInFront()
                 {
@@ -208,14 +282,16 @@ namespace ThatsLit.Patches.Vision
                          && gameworld?.singleIdThrottlers != null
                          && !string.IsNullOrEmpty(profileId))
                         {
-                            gameworld.singleIdThrottlers.TryGetValue(profileId, out var throttler);
-                            if (Time.time - throttler.lastAddedDangerPoint > 1f)
+                            float now = Time.time;
+                            bool exists = gameworld.singleIdThrottlers.TryGetValue(profileId, out var throttler);
+                            if (!exists || now - throttler.lastAddedDangerPoint > 1f)
                             {
                                 if (player.DebugInfo != null)
                                     player.DebugInfo.signalDanger++;
                                 __instance.Owner.DangerPointsData?.AddPointOfDanger(new PlaceForCheck(vagueSource, PlaceForCheckType.simple), true);
-                                throttler.lastAddedDangerPoint = Time.time;
+                                throttler.lastAddedDangerPoint = now;
                                 gameworld.singleIdThrottlers[profileId] = throttler;
+                                PruneSingleIdThrottlersIfNeeded(gameworld.singleIdThrottlers, now);
                             }
                         }
 
@@ -324,6 +400,8 @@ namespace ThatsLit.Patches.Vision
 
     internal class SainAimingDelayResetPatch : ModulePatch
     {
+        internal static bool CanEnable => EncounteringPatch.NextAimingDelayRef != null;
+
         private static readonly AccessTools.FieldRef<BotAimingData, float> _nextAimingDelayRef
             = EncounteringPatch.NextAimingDelayRef;
 
@@ -333,11 +411,15 @@ namespace ThatsLit.Patches.Vision
         }
 
         [PatchPostfix]
+        [HarmonyAfter("me.sol.sain")]
+        [HarmonyPriority(Priority.Low)]
         public static void PatchPostfix(BotAimingData __instance)
         {
             if (!ThatsLitPlugin.EnabledMod.Value || !ThatsLitPlugin.EnabledEncountering.Value)
                 return;
             if (!ThatsLitPlugin.SAINLoaded || __instance == null || _nextAimingDelayRef == null)
+                return;
+            if (!EncounteringPatch.ConsumeDelayedAimingMark(__instance))
                 return;
 
             _nextAimingDelayRef(__instance) = 0f;

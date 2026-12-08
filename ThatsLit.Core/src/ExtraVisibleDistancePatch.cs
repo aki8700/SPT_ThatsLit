@@ -49,7 +49,6 @@ namespace ThatsLit
             {
                 if (!ThatsLitPlugin.EnabledMod.Value
                  || ThatsLitPlugin.ExtraVisionDistanceScale.Value == 0
-                 || !ThatsLitPlugin.EnabledLighting.Value
                  || (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(__instance.Owner?.Profile?.Info?.Settings?.Role)))
                 {
                     return;
@@ -121,26 +120,28 @@ namespace ThatsLit
                     float compensation = thermalRange - originalDist;
                     if (compensation > 0) addVisibility += UnityEngine.Random.Range(0.5f, 1f) * compensation * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
                     if (isNearest && player.DebugInfo != null)
-                        player.DebugInfo.lastDisCompThermal = compensation;
+                        player.DebugInfo.lastDisCompThermal = Mathf.Max(0f, compensation);
                 }
-                else if (look != null && player.PlayerLitScoreProfile?.HasFreshScore() == true)
+                else if (ThatsLitPlugin.EnabledLighting.Value && look != null && player.PlayerLitScoreProfile?.HasFreshScore() == true)
                 {
                     FrameStats frame0 = player.PlayerLitScoreProfile.frame0;
                     if (nvgActive && frame0.ambienceScore < 0) // Base + Sun/Moon < 0
                     {
                         float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
                         float scale;
-                        if (player.LightAndLaserState.IRLight)
+                        if (player.LightAndLaserState.IRLight || player.LightAndLaserState.IRLightSub)
                             scale = 3.5f;
-                        else if (player.LightAndLaserState.IRLaser)
+                        else if (player.LightAndLaserState.IRLaser || player.LightAndLaserState.IRLaserSub)
                             scale = 3f;
                         else
                             scale = 2.5f;
                         scale = Mathf.Lerp(1, scale, Mathf.Clamp01(frame0.ambienceScore / -1f)); // The darker the ambience, the more effective the NVG is
 
-                        float nvgVis = Mathf.Max(
-                            player.PlayerLitScoreProfile.litScoreFactor,
-                            (player.LightAndLaserState.IRLight || player.LightAndLaserState.IRLaser) ? 1f : 0.35f);
+                        bool anyIR = player.LightAndLaserState.IRLight
+                                  || player.LightAndLaserState.IRLaser
+                                  || player.LightAndLaserState.IRLightSub
+                                  || player.LightAndLaserState.IRLaserSub;
+                        float nvgVis = Mathf.Max(player.PlayerLitScoreProfile.litScoreFactor, anyIR ? 1f : 0.35f);
 
                         float compensation = look.MIDDLE_DIST - originalDist;
                         if (compensation > 0)
@@ -152,7 +153,7 @@ namespace ThatsLit
                             addVisibility += compensation * UnityEngine.Random.Range(0.25f, 1f); // 0.25x~1x of extra capped at 100m
                         }
                         if (isNearest && player.DebugInfo != null)
-                            player.DebugInfo.lastDisCompNVG = compensation;
+                            player.DebugInfo.lastDisCompNVG = Mathf.Max(0f, compensation);
                     }
                     else if (!nvgActive && frame0.ambienceScore > 0) // Base + Sun/Moon > 0
                     {
@@ -165,7 +166,7 @@ namespace ThatsLit
                             addVisibility += compensation * UnityEngine.Random.Range(0.2f, 1f);
                         }
                         if (isNearest && player.DebugInfo != null)
-                            player.DebugInfo.lastDisCompDay = compensation;
+                            player.DebugInfo.lastDisCompDay = Mathf.Max(0f, compensation);
                     }
                     else if (!nvgActive)
                     {
@@ -181,7 +182,7 @@ namespace ThatsLit
                             addVisibility += compensation;
                         }
                         if (isNearest && player.DebugInfo != null)
-                            player.DebugInfo.lastDisComp = compensation;
+                            player.DebugInfo.lastDisComp = Mathf.Max(0f, compensation);
                     }
                 }
 

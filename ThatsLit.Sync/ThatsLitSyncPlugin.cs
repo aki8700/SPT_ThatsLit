@@ -21,7 +21,7 @@ namespace ThatsLit.Sync
     public static class AssemblyInfo
     {
         public const string Title = ModName;
-        public const string Description = "The plugin syncs That's Lit player states between players.";
+        public const string Description = "Optional Fika 2.4 / Headless sync plugin for That's Lit";
         public const string Configuration = SPTVersion;
         public const string Company = "";
         public const string Product = ModName;
@@ -32,14 +32,14 @@ namespace ThatsLit.Sync
         public const int TarkovVersion = 40743;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "That's Lit Sync";
-        public const string ModVersion = "1.4100.4";
+        public const string ModVersion = "1.4100.5";
         public const string SPTGUID = "com.SPT.core";
         public const string SPTVersion = "4.1.0";
     }
 
     [BepInPlugin("bastudio.thatslit.sync", ModName, ModVersion)]
     [BepInDependency(SPTGUID, SPTVersion)]
-    [BepInDependency("bastudio.thatslit", "1.4100.4")]
+    [BepInDependency("bastudio.thatslit", "1.4100.5")]
     [BepInDependency("com.fika.core", "2.4.0")]
     [BepInDependency("com.fika.headless", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInProcess(EscapeFromTarkov)]
@@ -55,10 +55,13 @@ namespace ThatsLit.Sync
         private const float ScoreMinInterval = 0.1f;
         private const float ScoreHeartbeat = 1.5f;
         private const float ServerScoreRelayMinInterval = 0.05f;
+        private const float ServerRelayBurstCapacity = 2f;
 
         private bool isInitialized;
         private IFikaNetworkManager networkManager;
         private bool raidEnded;
+        private bool warnedScoreVersionMismatch;
+        private bool warnedTerrainVersionMismatch;
         private float lastScore;
         private float lastAmbienceScore;
         private float lastLitScoreFactor;
@@ -83,13 +86,20 @@ namespace ThatsLit.Sync
         private readonly ushort[] sendTerrainRegular = new ushort[TerrainScorePacket.BucketCount];
         private readonly float[] terrainScratchProne = new float[TerrainScorePacket.BucketCount];
         private readonly float[] terrainScratchRegular = new float[TerrainScorePacket.BucketCount];
-        private readonly Dictionary<NetPeer, float> peerLastScoreRelayTime = new Dictionary<NetPeer, float>();
-        private readonly Dictionary<NetPeer, float> peerLastTerrainRelayTime = new Dictionary<NetPeer, float>();
+        private readonly Dictionary<NetPeer, PeerRateLimitBucket> peerScoreRateLimit = new Dictionary<NetPeer, PeerRateLimitBucket>();
+        private readonly Dictionary<NetPeer, PeerRateLimitBucket> peerTerrainRateLimit = new Dictionary<NetPeer, PeerRateLimitBucket>();
+        private readonly List<NetPeer> stalePeers = new List<NetPeer>();
         private readonly List<int> stalePlayerIds = new List<int>();
         private readonly List<ThatsLitPlayer> staleGuiPlayers = new List<ThatsLitPlayer>();
         private readonly HashSet<ThatsLitPlayer> seenGuiPlayers = new HashSet<ThatsLitPlayer>();
         private readonly Dictionary<ThatsLitPlayer, CachedPlayerGuiLabel> guiLabelCache = new Dictionary<ThatsLitPlayer, CachedPlayerGuiLabel>();
         private float nextActivePlayersPruneTime;
+
+        private struct PeerRateLimitBucket
+        {
+            public float Tokens;
+            public float LastUpdateTime;
+        }
 
         private sealed class CachedPlayerGuiLabel
         {
@@ -108,9 +118,9 @@ namespace ThatsLit.Sync
 
             isInitialized = true;
 
-            ShowInfo = Config.Bind("Main", "Show Info", true);
-            LogPackets = Config.Bind("Main", "LogPackets", false);
-            DebugLog = Config.Bind("Main", "DebugLog", false);
+            ShowInfo = Config.Bind("Main", "Show Info", true, "Display synced brightness meters for remote players in the That's Lit HUD.");
+            LogPackets = Config.Bind("Main", "LogPackets", false, "Log sent, relayed, and received sync packets to the BepInEx log.");
+            DebugLog = Config.Bind("Main", "DebugLog", false, "Log player proxy setup and sync lifecycle debug messages.");
 
             FikaEventDispatcher.SubscribeEvent<FikaGameCreatedEvent>(OnFikaGameCreated);
             FikaEventDispatcher.SubscribeEvent<FikaGameEndedEvent>(OnFikaGameEnded);
@@ -207,7 +217,7 @@ namespace ThatsLit.Sync
                 return;
 
             var world = Singleton<ThatsLitGameworld>.Instance;
-            if (world == null || world.AllThatsLitPlayers.Count <= 1)
+            if (world?.AllThatsLitPlayers == null || world.AllThatsLitPlayers.Count <= 1)
                 return;
 
             bool isLayout = Event.current == null || Event.current.type == EventType.Layout;
@@ -277,7 +287,7 @@ namespace ThatsLit.Sync
 
             const string message = "That's Lit brightness is disabled locally.";
             Logger.LogWarning(message);
-            if (!FikaBackendUtils.IsHeadless)
+            if (!FikaBackendUtils.IsHeadless && !Application.isBatchMode)
             {
                 NotificationManager.DisplayWarningNotification(message);
                 ConsoleScreen.Log(message);
@@ -294,15 +304,20 @@ namespace ThatsLit.Sync
         {
             ActivePlayers.Clear();
             guiLabelCache.Clear();
-            peerLastScoreRelayTime.Clear();
-            peerLastTerrainRelayTime.Clear();
+            peerScoreRateLimit.Clear();
+            peerTerrainRateLimit.Clear();
+            warnedScoreVersionMismatch = false;
+            warnedTerrainVersionMismatch = false;
             lastSent = float.NegativeInfinity;
             ResetTerrainSendState();
         }
 
         private void Update()
         {
-            if (!isInitialized || raidEnded || ActivePlayers.Count == 0)
+            if (!isInitialized || raidEnded)
+                return;
+
+            if (ActivePlayers.Count == 0 && peerScoreRateLimit.Count == 0 && peerTerrainRateLimit.Count == 0)
                 return;
 
             float now = Time.unscaledTime;
@@ -310,6 +325,7 @@ namespace ThatsLit.Sync
             {
                 nextActivePlayersPruneTime = now + 5f;
                 PruneDestroyedActivePlayers();
+                PruneDisconnectedPeerRateLimits();
             }
         }
 
@@ -330,20 +346,44 @@ namespace ThatsLit.Sync
             }
         }
 
+        private void PruneDisconnectedPeerRateLimits()
+        {
+            PruneDisconnectedPeers(peerScoreRateLimit);
+            PruneDisconnectedPeers(peerTerrainRateLimit);
+        }
+
+        private void PruneDisconnectedPeers(Dictionary<NetPeer, PeerRateLimitBucket> buckets)
+        {
+            if (buckets.Count == 0)
+                return;
+
+            stalePeers.Clear();
+            foreach (var peer in buckets.Keys)
+            {
+                if (peer == null || peer.ConnectionState != ConnectionState.Connected)
+                    stalePeers.Add(peer);
+            }
+            for (int i = 0; i < stalePeers.Count; i++)
+            {
+                buckets.Remove(stalePeers[i]);
+            }
+        }
+
         private void ResetTerrainSendState()
         {
             lastTerrainSent = float.NegativeInfinity;
             hasLastTerrain = false;
         }
 
-        private static void ResetProxyBrightnessState(Player player)
+        private static void ResetProxyPlayerState(Player player)
         {
-            if (player == null || !ThatsLitAPI.IsBrightnessProxy(player))
+            if (player == null)
                 return;
 
-            // Toggle proxy off and back on via the public API to reset HasScore = false
-            // and clear stale brightness scores without re-enabling local GPU rendering.
+            // Clear both brightness and terrain proxy scores immediately so disconnected players
+            // cannot retain stale dark/grass concealment. Both API calls are no-ops for non-proxies.
             ThatsLitAPI.ResetProxyBrightnessScore(player);
+            ThatsLitAPI.ResetProxyTerrainScore(player);
         }
 
         private static bool IsFinite(float value)
@@ -351,16 +391,39 @@ namespace ThatsLit.Sync
             return !float.IsNaN(value) && !float.IsInfinity(value);
         }
 
-        private static bool IsPeerRateLimited(Dictionary<NetPeer, float> lastTimes, NetPeer peer, float minInterval, out float now)
+        private static bool TryConsumePeerToken(Dictionary<NetPeer, PeerRateLimitBucket> buckets, NetPeer peer, float refillInterval)
         {
-            now = Time.unscaledTime;
             if (peer == null)
-                return true;
+                return false;
 
-            if (lastTimes.TryGetValue(peer, out float lastTime) && now - lastTime < minInterval)
-                return true;
+            float now = Time.unscaledTime;
+            if (!buckets.TryGetValue(peer, out var bucket))
+            {
+                bucket = new PeerRateLimitBucket
+                {
+                    Tokens = ServerRelayBurstCapacity,
+                    LastUpdateTime = now,
+                };
+            }
+            else
+            {
+                float elapsed = now - bucket.LastUpdateTime;
+                if (elapsed > 0f)
+                {
+                    bucket.Tokens = Mathf.Min(ServerRelayBurstCapacity, bucket.Tokens + elapsed / refillInterval);
+                    bucket.LastUpdateTime = now;
+                }
+            }
 
-            return false;
+            if (bucket.Tokens < 1f)
+            {
+                buckets[peer] = bucket;
+                return false;
+            }
+
+            bucket.Tokens -= 1f;
+            buckets[peer] = bucket;
+            return true;
         }
 
         private void OnFikaNetworkManagerCreated(FikaNetworkManagerCreatedEvent ev)
@@ -402,8 +465,8 @@ namespace ThatsLit.Sync
             networkManager?.UnregisterPacket<ScorePacket>();
             networkManager?.UnregisterPacket<TerrainScorePacket>();
             networkManager = null;
-            peerLastScoreRelayTime.Clear();
-            peerLastTerrainRelayTime.Clear();
+            peerScoreRateLimit.Clear();
+            peerTerrainRateLimit.Clear();
             lastSent = float.NegativeInfinity;
             ResetTerrainSendState();
         }
@@ -413,14 +476,14 @@ namespace ThatsLit.Sync
             var peer = ev?.Peer;
             if (peer != null)
             {
-                peerLastScoreRelayTime.Remove(peer);
-                peerLastTerrainRelayTime.Remove(peer);
+                peerScoreRateLimit.Remove(peer);
+                peerTerrainRateLimit.Remove(peer);
 
                 var peerPlayer = peer.Player;
                 if (peerPlayer != null)
                 {
                     ActivePlayers.Remove(peerPlayer.NetId);
-                    ResetProxyBrightnessState(peerPlayer);
+                    ResetProxyPlayerState(peerPlayer);
                 }
             }
 
@@ -430,6 +493,52 @@ namespace ThatsLit.Sync
                 lastSent = float.NegativeInfinity;
                 ResetTerrainSendState();
             }
+        }
+
+        private bool TryResolveRemotePlayer(int netId, NetPeer senderPeer, out Player player)
+        {
+            if (!ActivePlayers.TryGetValue(netId, out player))
+            {
+                if (senderPeer != null &&
+                    senderPeer.Player is FikaPlayer fp &&
+                    fp.NetId == netId &&
+                    ShouldSetupPlayer(fp) &&
+                    Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.ContainsKey(fp) == true)
+                {
+                    ActivePlayers[netId] = fp;
+                    if (!fp.IsYourPlayer)
+                    {
+                        ThatsLitAPI.ToggleBrightnessProxy(fp, true);
+                        ThatsLitAPI.ToggleTerrainProxy(fp, true);
+                    }
+                    player = fp;
+                    if (DebugLog.Value)
+                        Logger.LogInfo($"Recovered active remote player {fp.Profile?.Nickname ?? string.Empty} #{fp.NetId} after reconnect.");
+                }
+                else
+                {
+                    player = null;
+                    return false;
+                }
+            }
+
+            if (player == null)
+            {
+                ActivePlayers.Remove(netId);
+                return false;
+            }
+
+            if (player.IsYourPlayer)
+                return false;
+
+            if (senderPeer != null)
+            {
+                var peerPlayer = senderPeer.Player;
+                if (peerPlayer == null || peerPlayer.NetId != netId || !ReferenceEquals(peerPlayer, player))
+                    return false;
+            }
+
+            return true;
         }
 
         private static bool IsValidPacket(in ScorePacket packet)
@@ -447,29 +556,23 @@ namespace ThatsLit.Sync
             return true;
         }
 
-        private bool TryApplyRemoteScore(ScorePacket packet, NetPeer senderPeer = null)
+        private bool TryApplyRemoteScore(in ScorePacket packet, NetPeer senderPeer = null)
         {
-            if (raidEnded || !IsValidPacket(in packet) ||
-                !ActivePlayers.TryGetValue(packet.netId, out var player))
-            {
+            if (raidEnded)
                 return false;
-            }
-            if (player == null)
+
+            if (packet.version != ScorePacket.CurrentVersion)
             {
-                ActivePlayers.Remove(packet.netId);
-                return false;
-            }
-            if (player.IsYourPlayer)
-            {
+                if (packet.version != 0 && !warnedScoreVersionMismatch)
+                {
+                    warnedScoreVersionMismatch = true;
+                    Logger.LogWarning($"Dropping ScorePacket with mismatched protocol version {packet.version} (expected {ScorePacket.CurrentVersion}). Ensure all clients and host run the same That's Lit Sync version.");
+                }
                 return false;
             }
 
-            if (senderPeer != null)
-            {
-                var peerPlayer = senderPeer.Player;
-                if (peerPlayer == null || peerPlayer.NetId != packet.netId || !ReferenceEquals(peerPlayer, player))
-                    return false;
-            }
+            if (!IsValidPacket(in packet) || !TryResolveRemotePlayer(packet.netId, senderPeer, out var player))
+                return false;
 
             return ThatsLitAPI.TrySetProxyBrightnessState(player, packet.score, packet.ambienceScore, packet.litScoreFactor, packet.baseAmbienceScore);
         }
@@ -479,13 +582,12 @@ namespace ThatsLit.Sync
             if (!(networkManager is FikaServer server) || !server.Started || peer == null)
                 return;
 
-            if (IsPeerRateLimited(peerLastScoreRelayTime, peer, ServerScoreRelayMinInterval, out float now))
+            if (!TryConsumePeerToken(peerScoreRateLimit, peer, ServerScoreRelayMinInterval))
                 return;
 
-            if (!TryApplyRemoteScore(packet, peer))
+            if (!TryApplyRemoteScore(in packet, peer))
                 return;
 
-            peerLastScoreRelayTime[peer] = now;
             server.SendData(ref packet, DeliveryMethod.Sequenced, peer);
             if (LogPackets.Value)
                 Logger.LogInfo($"Relayed #{packet.netId} {packet.score:F2}/{packet.ambienceScore:F2}/{packet.litScoreFactor:F2}/{packet.baseAmbienceScore:F2} at f{Time.frameCount}.");
@@ -493,13 +595,13 @@ namespace ThatsLit.Sync
 
         private void HandlePacketClient(ScorePacket packet)
         {
-            if (TryApplyRemoteScore(packet) && LogPackets.Value)
-                Logger.LogInfo($"Received #{packet.netId} {packet.score}/{packet.ambienceScore} at f{Time.frameCount}.");
+            if (TryApplyRemoteScore(in packet) && LogPackets.Value)
+                Logger.LogInfo($"Received #{packet.netId} {packet.score:F2}/{packet.ambienceScore:F2}/{packet.litScoreFactor:F2}/{packet.baseAmbienceScore:F2} at f{Time.frameCount}.");
         }
 
         private void OnPlayerBrightnessScoreCalculatedDirect(ThatsLitPlayer player, float score, float ambienceScore)
         {
-            if (raidEnded || FikaBackendUtils.IsHeadless ||
+            if (raidEnded || FikaBackendUtils.IsHeadless || Application.isBatchMode ||
                 !(player.Player is FikaPlayer fikaPlayer) || !fikaPlayer.IsYourPlayer)
             {
                 return;
@@ -522,7 +624,8 @@ namespace ThatsLit.Sync
 
             float litScoreFactor = ThatsLitAPI.GetLitScoreFactorDirect(player);
             float baseAmbienceScore = ThatsLitAPI.GetBaseAmbienceScoreDirect(player);
-            if (!IsFinite(score) || !IsFinite(ambienceScore) || !IsFinite(litScoreFactor) || !IsFinite(baseAmbienceScore))
+            var packet = new ScorePacket(fikaPlayer.NetId, score, ambienceScore, litScoreFactor, baseAmbienceScore);
+            if (!IsValidPacket(in packet))
                 return;
 
             var threshold = Mathf.Abs(score) > 0.65f ? 0.015f : 0.035f;
@@ -535,8 +638,6 @@ namespace ThatsLit.Sync
                 return;
             }
 
-            PruneDestroyedActivePlayers();
-            var packet = new ScorePacket(fikaPlayer.NetId, score, ambienceScore, litScoreFactor, baseAmbienceScore);
             if (canSendServer)
             {
                 server.SendData(ref packet, DeliveryMethod.Sequenced);
@@ -575,27 +676,21 @@ namespace ThatsLit.Sync
 
         private bool TryApplyRemoteTerrain(in TerrainScorePacket packet, NetPeer senderPeer = null)
         {
-            if (raidEnded || !IsValidTerrainPacket(in packet) ||
-                !ActivePlayers.TryGetValue(packet.netId, out var player))
-            {
+            if (raidEnded)
                 return false;
-            }
-            if (player == null)
+
+            if (packet.version != TerrainScorePacket.CurrentVersion)
             {
-                ActivePlayers.Remove(packet.netId);
-                return false;
-            }
-            if (player.IsYourPlayer)
-            {
+                if (packet.version != 0 && !warnedTerrainVersionMismatch)
+                {
+                    warnedTerrainVersionMismatch = true;
+                    Logger.LogWarning($"Dropping TerrainScorePacket with mismatched protocol version {packet.version} (expected {TerrainScorePacket.CurrentVersion}). Ensure all clients and host run the same That's Lit Sync version.");
+                }
                 return false;
             }
 
-            if (senderPeer != null)
-            {
-                var peerPlayer = senderPeer.Player;
-                if (peerPlayer == null || peerPlayer.NetId != packet.netId || !ReferenceEquals(peerPlayer, player))
-                    return false;
-            }
+            if (!IsValidTerrainPacket(in packet) || !TryResolveRemotePlayer(packet.netId, senderPeer, out var player))
+                return false;
 
             for (int i = 0; i < TerrainScorePacket.BucketCount; i++)
             {
@@ -610,13 +705,12 @@ namespace ThatsLit.Sync
             if (!(networkManager is FikaServer server) || !server.Started || peer == null)
                 return;
 
-            if (IsPeerRateLimited(peerLastTerrainRelayTime, peer, ServerTerrainRelayMinInterval, out float now))
+            if (!TryConsumePeerToken(peerTerrainRateLimit, peer, ServerTerrainRelayMinInterval))
                 return;
 
             if (!TryApplyRemoteTerrain(in packet, peer))
                 return;
 
-            peerLastTerrainRelayTime[peer] = now;
             server.SendData(ref packet, DeliveryMethod.Sequenced, peer);
             if (LogPackets.Value)
                 Logger.LogInfo($"Relayed terrain #{packet.netId} (5: {TerrainScorePacket.Decode(packet.prone[0]):F3}/{TerrainScorePacket.Decode(packet.regular[0]):F3}) at f{Time.frameCount}.");
@@ -673,7 +767,6 @@ namespace ThatsLit.Sync
                 regular = sendTerrainRegular,
             };
 
-            PruneDestroyedActivePlayers();
             if (canSendServer)
                 server.SendData(ref packet, DeliveryMethod.Sequenced);
             else

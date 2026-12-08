@@ -33,6 +33,11 @@
 - Syncs both **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) from clients to the host/headless so bots react accurately to every player in Co-op and Headless raids.
 - Headless (`-batchmode`) skips GPU camera rendering automatically while keeping local foliage checks and synced brightness/terrain scores active for bots.
 
+### Stability & Polish (`1.4100.4`–`1.4100.5`)
+- Isolated optional SAIN and COMET compatibility hooks in individual exception guards so a third-party update cannot prevent That's Lit from loading, and hardened startup/lifecycle checks (`IsInitialized`, cached `IsBatchMode`, and 64-bit `ModVersionComparable`).
+- Unified BepInEx logging under a single `"That's Lit"` source without per-log stack-trace overhead, improved benchmark timing to sub-millisecond precision, and prevented repeated stopwatch warning toasts.
+- Cleaned up F12 configuration descriptions, ordering, and ranges (including removing the duplicate `Bot Look Direction Tweaks` toggle in favor of `Nearest Bot Steering` and updating the missing-Sync notice to point to the bundled `Optional_Fika_Sync` folder).
+
 ### Performance improvements
 
 **Brightness camera.** If you use That's Lit for lighting, enable **F12 > That's Lit > 2. Darkness / Brightness > Throttle Camera** to reduce camera renders. The default is off. The camera keeps readings from six angles. With throttling on, it reuses those readings between renders. The default cap is 18 renders per second during movement or a change in pose, light, gunfire or shadow. After a sweep, the idle cap ranges from 6 Hz in darkness to 1 Hz in bright light. Adjust the active and idle caps with **Camera Max Rate (Hz)** and **Camera Idle Rate (Hz)**. These rates count individual angles. A full sweep takes six renders.
@@ -46,7 +51,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ## Installation
 
 ### Single-Player (Solo SPT 4.1.x)
-1. Download the release archive (`ThatsLit_1.4100.4_SPT4.1.zip`).
+1. Download the release archive (`ThatsLit_1.4100.5_SPT4.1.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).

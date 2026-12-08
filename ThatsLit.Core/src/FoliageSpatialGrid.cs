@@ -29,11 +29,24 @@ namespace ThatsLit
         private const int MaxUniqueCells = 1 << 18;
         private const int MaxTableSize = 1 << 19;
 
+        private enum AabbResult
+        {
+            Ok,
+            Skip,
+            Fallback
+        }
+
         private struct BroadphaseEntry
         {
             public Collider collider;
             public Vector3 boundsMin;
             public Vector3 boundsMax;
+        }
+
+        private struct CellEntryPair
+        {
+            public long key;
+            public int entryIdx;
         }
 
         private readonly int _layerMask;
@@ -44,7 +57,7 @@ namespace ThatsLit
         private readonly int _bucketMask;
         private readonly int[] _cellEntries;
         private readonly int[] _oversizedEntries;
-        private readonly float _worldMinX, _worldMaxX, _worldMinZ, _worldMaxZ;
+        private readonly float _worldMinX, _worldMaxX, _worldMinY, _worldMaxY, _worldMinZ, _worldMaxZ;
 
         public int EntryCount => _entries.Length;
         public int CellCount { get; }
@@ -58,7 +71,7 @@ namespace ThatsLit
             int[] cellEntries,
             int[] oversizedEntries,
             int cellCount,
-            float minX, float maxX, float minZ, float maxZ)
+            float minX, float maxX, float minY, float maxY, float minZ, float maxZ)
         {
             _layerMask = layerMask;
             _entries = entries;
@@ -71,6 +84,8 @@ namespace ThatsLit
             CellCount = cellCount;
             _worldMinX = minX;
             _worldMaxX = maxX;
+            _worldMinY = minY;
+            _worldMaxY = maxY;
             _worldMinZ = minZ;
             _worldMaxZ = maxZ;
         }
@@ -85,12 +100,30 @@ namespace ThatsLit
             if (allColliders == null || allColliders.Length == 0)
                 return null;
 
+            // Collect all Rigidbody transforms once so parent-hierarchy checks use managed HashSet lookups
+            // instead of repeated per-node GetComponent<Rigidbody>() native ICalls.
+            Rigidbody[] allRigidbodies = UnityEngine.Object.FindObjectsOfType<Rigidbody>(true);
+            HashSet<Transform> rbTransforms = null;
+            if (allRigidbodies != null && allRigidbodies.Length > 0)
+            {
+                rbTransforms = new HashSet<Transform>();
+                for (int i = 0; i < allRigidbodies.Length; i++)
+                {
+                    Rigidbody rb = allRigidbodies[i];
+                    if (rb != null)
+                        rbTransforms.Add(rb.transform);
+                }
+            }
+
             var entriesList = new List<BroadphaseEntry>(1024);
-            var cellMap = new Dictionary<long, List<int>>(2048);
+            var cellCounts = new Dictionary<long, int>(2048);
+            var cellPairs = new List<CellEntryPair>(4096);
             var oversizedList = new List<int>();
 
             float worldMinX = float.PositiveInfinity;
             float worldMaxX = float.NegativeInfinity;
+            float worldMinY = float.PositiveInfinity;
+            float worldMaxY = float.NegativeInfinity;
             float worldMinZ = float.PositiveInfinity;
             float worldMaxZ = float.NegativeInfinity;
 
@@ -107,15 +140,18 @@ namespace ThatsLit
 
                 // If any non-player dynamic (Rigidbody) collider exists on foliageLayerMask, fall back cleanly to PhysX.
                 // Check both attachedRigidbody and parent hierarchy so inactive dynamic colliders are also caught.
-                if (c.attachedRigidbody != null || HasRigidbodyInParentHierarchy(go.transform))
+                if (c.attachedRigidbody != null || HasRigidbodyInParentHierarchy(go.transform, rbTransforms))
                     return null;
 
                 // Vanilla UpdateFoliageScore skips TerrainCollider when scoring; it cannot contribute score on its own.
                 if (c is TerrainCollider) continue;
 
                 // Compute a mathematically conservative 3D world AABB (works even if inactive, rotated, negative-scaled, or sheared).
-                // If an unknown inactive collider type cannot yield conservative bounds, fall back cleanly to PhysX.
-                if (!TryComputeConservativeAabb(c, out Vector3 boundsMin, out Vector3 boundsMax))
+                // Empty MeshColliders (sharedMesh == null) have no geometry and are skipped; unknown inactive colliders fall back to PhysX.
+                AabbResult aabbResult = ComputeConservativeAabb(c, out Vector3 boundsMin, out Vector3 boundsMax);
+                if (aabbResult == AabbResult.Skip)
+                    continue;
+                if (aabbResult != AabbResult.Ok)
                     return null;
 
                 int entryIdx = entriesList.Count;
@@ -128,6 +164,8 @@ namespace ThatsLit
 
                 if (boundsMin.x < worldMinX) worldMinX = boundsMin.x;
                 if (boundsMax.x > worldMaxX) worldMaxX = boundsMax.x;
+                if (boundsMin.y < worldMinY) worldMinY = boundsMin.y;
+                if (boundsMax.y > worldMaxY) worldMaxY = boundsMax.y;
                 if (boundsMin.z < worldMinZ) worldMinZ = boundsMin.z;
                 if (boundsMax.z > worldMaxZ) worldMaxZ = boundsMax.z;
 
@@ -163,14 +201,17 @@ namespace ThatsLit
                     for (int cz = minCz; cz <= maxCz; cz++)
                     {
                         long key = PackCellKey(cx, cz);
-                        if (!cellMap.TryGetValue(key, out List<int> list))
+                        if (cellCounts.TryGetValue(key, out int existingCount))
                         {
-                            if (cellMap.Count >= MaxUniqueCells)
-                                return null;
-                            list = new List<int>(4);
-                            cellMap[key] = list;
+                            cellCounts[key] = existingCount + 1;
                         }
-                        list.Add(entryIdx);
+                        else
+                        {
+                            if (cellCounts.Count >= MaxUniqueCells)
+                                return null;
+                            cellCounts[key] = 1;
+                        }
+                        cellPairs.Add(new CellEntryPair { key = key, entryIdx = entryIdx });
                     }
                 }
             }
@@ -178,9 +219,7 @@ namespace ThatsLit
             if (entriesList.Count == 0)
                 return null;
 
-            int uniqueCells = cellMap.Count;
-            if (uniqueCells > MaxUniqueCells)
-                return null;
+            int uniqueCells = cellCounts.Count;
             int tableSize = 16;
             int minTableSize = Math.Max(16, uniqueCells * 2);
             while (tableSize < minTableSize && tableSize < MaxTableSize)
@@ -188,10 +227,7 @@ namespace ThatsLit
             if (uniqueCells >= tableSize)
                 return null;
 
-            int totalCellRefs = 0;
-            foreach (var kv in cellMap)
-                totalCellRefs += kv.Value.Count;
-
+            int totalCellRefs = cellPairs.Count;
             var bucketKeys = new long[tableSize];
             var bucketStarts = new int[tableSize];
             var bucketCounts = new int[tableSize];
@@ -199,22 +235,40 @@ namespace ThatsLit
             int maskBits = tableSize - 1;
             int writePos = 0;
 
-            foreach (var kv in cellMap)
+            // Pass 1: assign open-addressed slots and prefix-sum CSR bucket ranges.
+            foreach (var kv in cellCounts)
             {
                 long key = kv.Key;
-                List<int> list = kv.Value;
-                int count = list.Count;
-                int start = writePos;
-                for (int j = 0; j < count; j++)
-                    cellEntries[writePos++] = list[j];
+                int count = kv.Value;
 
                 int slot = HashKey(key, maskBits);
                 while (bucketCounts[slot] != 0)
                     slot = (slot + 1) & maskBits;
 
                 bucketKeys[slot] = key;
-                bucketStarts[slot] = start;
+                bucketStarts[slot] = writePos;
                 bucketCounts[slot] = count;
+                writePos += count;
+            }
+
+            // Pass 2: scatter flat cellPairs directly into CSR cellEntries without per-cell List<int> allocations.
+            for (int i = 0; i < totalCellRefs; i++)
+            {
+                CellEntryPair pair = cellPairs[i];
+                long key = pair.key;
+                int slot = HashKey(key, maskBits);
+                while (bucketCounts[slot] == 0 || bucketKeys[slot] != key)
+                    slot = (slot + 1) & maskBits;
+
+                cellEntries[bucketStarts[slot]++] = pair.entryIdx;
+            }
+
+            // Restore bucketStarts back to the beginning of each CSR slice.
+            for (int slot = 0; slot < tableSize; slot++)
+            {
+                int count = bucketCounts[slot];
+                if (count != 0)
+                    bucketStarts[slot] -= count;
             }
 
             return new FoliageSpatialGrid(
@@ -226,15 +280,18 @@ namespace ThatsLit
                 cellEntries,
                 oversizedList.ToArray(),
                 uniqueCells,
-                worldMinX, worldMaxX, worldMinZ, worldMaxZ);
+                worldMinX, worldMaxX, worldMinY, worldMaxY, worldMinZ, worldMaxZ);
         }
 
-        private static bool HasRigidbodyInParentHierarchy(Transform transform)
+        private static bool HasRigidbodyInParentHierarchy(Transform transform, HashSet<Transform> rbTransforms)
         {
+            if (rbTransforms == null || rbTransforms.Count == 0)
+                return false;
+
             Transform current = transform;
             while (current != null)
             {
-                if (current.GetComponent<Rigidbody>() != null)
+                if (rbTransforms.Contains(current))
                     return true;
                 current = current.parent;
             }
@@ -247,7 +304,7 @@ namespace ThatsLit
         /// For Sphere/Capsule, uses Gershgorin's theorem on the Gram matrix (sqrt(||A^T A||_inf) >= ||A||_2),
         /// which is a guaranteed upper bound on maximum vector stretching for any 3x3 linear map.
         /// </summary>
-        private static bool TryComputeConservativeAabb(Collider c, out Vector3 boundsMin, out Vector3 boundsMax)
+        private static AabbResult ComputeConservativeAabb(Collider c, out Vector3 boundsMin, out Vector3 boundsMax)
         {
             boundsMin = default;
             boundsMax = default;
@@ -264,7 +321,7 @@ namespace ThatsLit
                 float scaleBound = ComputeConservativeStretchBound(m);
                 float r = Mathf.Abs(sc.radius) * scaleBound;
                 if (!IsFinite(center) || float.IsNaN(r) || float.IsInfinity(r))
-                    return false;
+                    return AabbResult.Fallback;
                 Vector3 ext = new Vector3(r, r, r);
                 boundsMin = center - ext;
                 boundsMax = center + ext;
@@ -273,7 +330,7 @@ namespace ThatsLit
             {
                 Bounds b = TransformLocalBox(bc.center, new Vector3(Mathf.Abs(bc.size.x), Mathf.Abs(bc.size.y), Mathf.Abs(bc.size.z)) * 0.5f, m);
                 if (!IsFinite(b.min) || !IsFinite(b.max))
-                    return false;
+                    return AabbResult.Fallback;
                 boundsMin = b.min;
                 boundsMax = b.max;
             }
@@ -284,17 +341,20 @@ namespace ThatsLit
                 float maxLocalExtent = Mathf.Max(Mathf.Abs(cc.height) * 0.5f, Mathf.Abs(cc.radius));
                 float r = maxLocalExtent * scaleBound;
                 if (!IsFinite(center) || float.IsNaN(r) || float.IsInfinity(r))
-                    return false;
+                    return AabbResult.Fallback;
                 Vector3 ext = new Vector3(r, r, r);
                 boundsMin = center - ext;
                 boundsMax = center + ext;
             }
-            else if (c is MeshCollider mc && mc.sharedMesh != null)
+            else if (c is MeshCollider mc)
             {
-                Bounds localB = mc.sharedMesh.bounds;
+                Mesh sharedMesh = mc.sharedMesh;
+                if (sharedMesh == null)
+                    return AabbResult.Skip;
+                Bounds localB = sharedMesh.bounds;
                 Bounds b = TransformLocalBox(localB.center, localB.extents, m);
                 if (!IsFinite(b.min) || !IsFinite(b.max))
-                    return false;
+                    return AabbResult.Fallback;
                 boundsMin = b.min;
                 boundsMax = b.max;
             }
@@ -306,7 +366,7 @@ namespace ThatsLit
             else
             {
                 // Unknown collider type that is currently inactive: cannot safely bound it.
-                return false;
+                return AabbResult.Fallback;
             }
 
             if (hasPhysxBounds && physxBounds.size.sqrMagnitude > 0f && IsFinite(physxBounds.min) && IsFinite(physxBounds.max))
@@ -320,7 +380,7 @@ namespace ThatsLit
             Vector3 padVec = new Vector3(pad, pad, pad);
             boundsMin -= padVec;
             boundsMax += padVec;
-            return true;
+            return AabbResult.Ok;
         }
 
         /// <summary>
@@ -342,6 +402,7 @@ namespace ThatsLit
             }
 
             if (center.x + radius < _worldMinX || center.x - radius > _worldMaxX
+             || center.y + radius < _worldMinY || center.y - radius > _worldMaxY
              || center.z + radius < _worldMinZ || center.z - radius > _worldMaxZ)
             {
                 return false;
@@ -406,11 +467,14 @@ namespace ThatsLit
                 return false;
 
             Collider c = e.collider;
-            if (c == null || !c.enabled || !c.gameObject.activeInHierarchy)
+            if (c == null || !c.enabled)
+                return false;
+            GameObject go = c.gameObject;
+            if (!go.activeInHierarchy)
                 return false;
             if (!hitTriggers && c.isTrigger)
                 return false;
-            if ((_layerMask & (1 << c.gameObject.layer)) == 0)
+            if ((_layerMask & (1 << go.layer)) == 0)
                 return false;
 
             return true;

@@ -17,12 +17,13 @@ namespace ThatsLit.Patches.Vision
         [PatchPostfix]
         public static void PatchPostfix(Player.FirearmController __instance, Vector3 shotDirection, Player ____player)
         {
+            if (!ThatsLitPlugin.EnabledMod.Value)
+                return;
             if (____player == null || ____player.IsAI)
                 return;
 
-            if (float.IsNaN(shotDirection.x) || float.IsNaN(shotDirection.y) || float.IsNaN(shotDirection.z)
-             || float.IsInfinity(shotDirection.x) || float.IsInfinity(shotDirection.y) || float.IsInfinity(shotDirection.z)
-             || shotDirection.sqrMagnitude <= 1e-6f)
+            float sqrMag = shotDirection.sqrMagnitude;
+            if (float.IsNaN(sqrMag) || float.IsInfinity(sqrMag) || sqrMag <= 1e-6f)
                 return;
 
             ThatsLitPlayer player = null;
@@ -30,7 +31,7 @@ namespace ThatsLit.Patches.Vision
             if (player == null)
                 return;
 
-            player.lastShotVector = shotDirection;
+            player.lastShotVector = shotDirection / Mathf.Sqrt(sqrMag);
             player.lastShotTime = Time.time;
         }
     }

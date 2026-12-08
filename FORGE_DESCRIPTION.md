@@ -111,6 +111,10 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 - **Optional Fika `2.4.x` + Headless `1.5.x` Support (`ThatsLit.Sync`)**:
   - Full client-to-host synchronization of **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib.
   - Headless (`-batchmode`) automatically bypasses GPU camera creation while keeping foliage and synced client brightness/grass scores active for bots.
+- **Stability & Polish (`1.4100.4`–`1.4100.5`)**:
+  - Isolated optional SAIN and COMET compatibility hooks in individual exception guards so third-party updates cannot break plugin load, and hardened startup/lifecycle checks (`IsInitialized`, cached `IsBatchMode`, and 64-bit `ModVersionComparable`).
+  - Unified BepInEx logging under a single `"That's Lit"` source without per-log stack-trace overhead, upgraded benchmark timing to sub-millisecond precision, and prevented repeated stopwatch warning toasts.
+  - Cleaned up F12 configuration descriptions, ordering, and ranges (including removing the duplicate `Bot Look Direction Tweaks` toggle in favor of `Nearest Bot Steering` and updating the missing-Sync notice to reference the bundled `Optional_Fika_Sync` folder).
 
 #### Performance improvements
 
@@ -123,7 +127,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ### Installation & Fika
 
 #### Single-Player (Solo SPT 4.1.x)
-1. Download **`ThatsLit_1.4100.4_SPT4.1.zip`**.
+1. Download **`ThatsLit_1.4100.5_SPT4.1.zip`**.
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.

@@ -1,6 +1,6 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
@@ -153,7 +153,7 @@ namespace ThatsLit
         internal static void CalculateDetailScore(DetailKind kind, int num, out float prone, out float crouch)
         {
             prone = crouch = 0f;
-            if (num == 0) return;
+            if (num <= 0) return;
             switch (kind)
             {
                 case DetailKind.Ke2eb60:
@@ -263,7 +263,7 @@ namespace ThatsLit
 
             // Zero-iterator equivalent of `foreach (var it in item.GetAllItems())` (EFT.InventoryLogic.ItemExtensions):
             // self first, then for each IContainer of ContainerCollection.Containers (in order) each contained item, recursively.
-            CollectDevices(item, ref result);
+            CollectDevices(item, ref result, 0);
             return result;
         }
 
@@ -274,23 +274,33 @@ namespace ThatsLit
         static void AccumulateDevice(Item it, ref ThatsLitCompat.DeviceMode result)
         {
             if (string.IsNullOrWhiteSpace(it?.StringTemplateId)) return;
-            if (ThatsLitCompat.ExtraDevices.TryGetValue(it.StringTemplateId, out var extraDevice)
-             && extraDevice?.TemplateInstance != null)
+
+            bool found = ThatsLitCompat.TryResolveDevice(it.StringTemplateId, out var compat, out bool isExtra);
+            if (found && isExtra)
             {
-                if (it is EFT.InventoryLogic.SightMod sightMod)
+                var extraTemplate = compat.TemplateInstance;
+                if (extraTemplate != null)
                 {
-                    result = ThatsLitCompat.DeviceMode.MergeMax(result, extraDevice.TemplateInstance.SafeGetMode(sightMod.Sight?.SelectedScopeMode ?? 0));
+                    if (it is EFT.InventoryLogic.SightMod sightMod)
+                    {
+                        result = ThatsLitCompat.DeviceMode.MergeMax(result, extraTemplate.SafeGetMode(sightMod.Sight?.SelectedScopeMode ?? 0));
+                    }
+                    else
+                    {
+                        result = ThatsLitCompat.DeviceMode.MergeMax(result, extraTemplate.SafeGetMode(0));
+                    }
                 }
-                else
-                    result = ThatsLitCompat.DeviceMode.MergeMax(result, extraDevice.TemplateInstance.SafeGetMode(0));
                 return;
             }
 
             LightComponent light = it.GetItemComponent<LightComponent>();
             if (light == null || !light.IsActive) return;
-            if (!ThatsLitCompat.Devices.ContainsKey(it.StringTemplateId))
+            if (!found)
+            {
                 ThatsLitCompat.ReportUnlisted(it, "light or laser, not counted as switched on");
-            var mode = GetDeviceMode(it.StringTemplateId, light.SelectedMode);
+                return;
+            }
+            var mode = GetDeviceMode(it.StringTemplateId, compat, light.SelectedMode);
             result = ThatsLitCompat.DeviceMode.MergeMax(result, mode);
         }
 
@@ -301,57 +311,63 @@ namespace ThatsLit
         /// generic path, which enumerates Containers/Items exactly like GetAllItems (allocating, but exact).
         /// </summary>
         enum ContainerLayout : byte { Generic, Compound, Weapon, Magazine, AmmoBox }
-        static readonly Dictionary<Type, ContainerLayout> containerLayouts = new Dictionary<Type, ContainerLayout>();
+        static readonly ConcurrentDictionary<Type, ContainerLayout> containerLayouts = new ConcurrentDictionary<Type, ContainerLayout>();
+        static readonly Func<Type, ContainerLayout> resolveContainerLayoutFunc = ResolveContainerLayout;
 
         static ContainerLayout GetContainerLayout(Type type)
         {
             if (containerLayouts.TryGetValue(type, out var layout))
                 return layout;
-            layout = ContainerLayout.Generic;
+            return containerLayouts.GetOrAdd(type, resolveContainerLayoutFunc);
+        }
+
+        static ContainerLayout ResolveContainerLayout(Type type)
+        {
             try
             {
                 Type declaring = type.GetMethod("get_Containers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)?.DeclaringType;
-                if (declaring == typeof(CompoundItem)) layout = ContainerLayout.Compound;
-                else if (declaring == typeof(Weapon)) layout = ContainerLayout.Weapon;
-                else if (declaring == typeof(Magazine)) layout = ContainerLayout.Magazine;
-                else if (declaring == typeof(AmmoBox)) layout = ContainerLayout.AmmoBox;
+                if (declaring == typeof(CompoundItem)) return ContainerLayout.Compound;
+                if (declaring == typeof(Weapon)) return ContainerLayout.Weapon;
+                if (declaring == typeof(Magazine)) return ContainerLayout.Magazine;
+                if (declaring == typeof(AmmoBox)) return ContainerLayout.AmmoBox;
             }
             catch (Exception)
             {
-                layout = ContainerLayout.Generic;
             }
-            containerLayouts[type] = layout;
-            return layout;
+            return ContainerLayout.Generic;
         }
 
-        static void CollectDevices(Item it, ref ThatsLitCompat.DeviceMode result)
+        const int MaxContainerDepth = 32;
+
+        static void CollectDevices(Item it, ref ThatsLitCompat.DeviceMode result, int depth = 0)
         {
-            if (it == null) return;
+            if (it == null || depth > MaxContainerDepth) return;
             AccumulateDevice(it, ref result);
             if (!(it is ContainerCollection collection)) return;
 
+            int nextDepth = depth + 1;
             switch (GetContainerLayout(collection.GetType()))
             {
                 case ContainerLayout.Compound:
                 {
                     var compound = (CompoundItem)collection;
-                    CollectDevicesInSlots(compound.Slots, ref result);
-                    CollectDevicesInGrids(compound.Grids, ref result);
+                    CollectDevicesInSlots(compound.Slots, ref result, nextDepth);
+                    CollectDevicesInGrids(compound.Grids, ref result, nextDepth);
                     break;
                 }
                 case ContainerLayout.Weapon:
                 {
                     var weapon = (Weapon)collection;
-                    CollectDevicesInSlots(weapon.Slots, ref result);
-                    CollectDevicesInGrids(weapon.Grids, ref result);
-                    CollectDevicesInSlots(weapon.Chambers, ref result);
+                    CollectDevicesInSlots(weapon.Slots, ref result, nextDepth);
+                    CollectDevicesInGrids(weapon.Grids, ref result, nextDepth);
+                    CollectDevicesInSlots(weapon.Chambers, ref result, nextDepth);
                     break;
                 }
                 case ContainerLayout.Magazine:
-                    CollectDevicesInStackSlot(((Magazine)collection).Cartridges, ref result);
+                    CollectDevicesInStackSlot(((Magazine)collection).Cartridges, ref result, nextDepth);
                     break;
                 case ContainerLayout.AmmoBox:
-                    CollectDevicesInStackSlot(((AmmoBox)collection).Cartridges, ref result);
+                    CollectDevicesInStackSlot(((AmmoBox)collection).Cartridges, ref result, nextDepth);
                     break;
                 default:
                     var containers = collection.Containers;
@@ -362,49 +378,50 @@ namespace ThatsLit
                             var items = container?.Items;
                             if (items == null) continue;
                             foreach (Item child in items)
-                                CollectDevices(child, ref result);
+                                CollectDevices(child, ref result, nextDepth);
                         }
                     }
                     break;
             }
         }
 
-        static void CollectDevicesInSlots(EFT.InventoryLogic.Slot[] slots, ref ThatsLitCompat.DeviceMode result)
+        static void CollectDevicesInSlots(EFT.InventoryLogic.Slot[] slots, ref ThatsLitCompat.DeviceMode result, int depth)
         {
-            if (slots == null) return;
+            if (slots == null || depth > MaxContainerDepth) return;
             for (int i = 0; i < slots.Length; i++)
             {
                 Item contained = slots[i]?.ContainedItem; // Slot.Items yields ContainedItem only when non-null
-                if (contained != null) CollectDevices(contained, ref result);
+                if (contained != null) CollectDevices(contained, ref result, depth);
             }
         }
 
-        static void CollectDevicesInGrids(EFT.InventoryLogic.Grid[] grids, ref ThatsLitCompat.DeviceMode result)
+        static void CollectDevicesInGrids(EFT.InventoryLogic.Grid[] grids, ref ThatsLitCompat.DeviceMode result, int depth)
         {
-            if (grids == null) return;
+            if (grids == null || depth > MaxContainerDepth) return;
             for (int i = 0; i < grids.Length; i++)
             {
                 var collection = grids[i]?.ItemCollection;
                 if (collection == null) continue;
                 // Grid.Items == ItemCollection.Keys; struct enumerator, same order
                 foreach (Item child in collection.Keys)
-                    CollectDevices(child, ref result);
+                    CollectDevices(child, ref result, depth);
             }
         }
 
-        static void CollectDevicesInStackSlot(EFT.InventoryLogic.StackSlot stackSlot, ref ThatsLitCompat.DeviceMode result)
+        static void CollectDevicesInStackSlot(EFT.InventoryLogic.StackSlot stackSlot, ref ThatsLitCompat.DeviceMode result, int depth)
         {
+            if (depth > MaxContainerDepth) return;
             var items = stackSlot?.Items;
             if (items == null) return;
             if (items is List<Item> list)
             {
                 for (int i = 0; i < list.Count; i++)
-                    CollectDevices(list[i], ref result);
+                    CollectDevices(list[i], ref result, depth);
             }
             else
             {
                 foreach (Item child in items)
-                    CollectDevices(child, ref result);
+                    CollectDevices(child, ref result, depth);
             }
         }
 
@@ -445,10 +462,8 @@ namespace ThatsLit
 
             return (mode, modeSub);
         }
-        static ThatsLitCompat.DeviceMode GetDeviceMode(string itemTemplateId, int selectedMode)
+        static ThatsLitCompat.DeviceMode GetDeviceMode(string itemTemplateId, ThatsLitCompat.Device compat, int selectedMode)
         {
-            if (string.IsNullOrEmpty(itemTemplateId)) return default;
-            ThatsLitCompat.Devices.TryGetValue(itemTemplateId, out var compat);
             if (compat == null) return default;
 
             var modes = compat.TemplateInstance?.modes;
@@ -558,7 +573,7 @@ namespace ThatsLit
 
             if (level < -10)
             {
-                GUILayout.Label("  ▰▰▰▰▰▰▰▰▰▰ ▱▱▱▱▱▱▱▱▱▱", style);
+                GUILayout.Label("  ▰▰▰▰▰▰▰▰▰▰  ▱▱▱▱▱▱▱▱▱▱", style);
                 return;
             }
             if (level > 10)
@@ -876,6 +891,7 @@ namespace ThatsLit
             System.Reflection.FieldInfo[] fields = type.GetFields(bindingFlags);
             foreach (System.Reflection.FieldInfo field in fields)
             {
+                if (field.IsInitOnly || field.IsLiteral) continue;
                 field.SetValue(copy, field.GetValue(original));
             }
             return copy as T;
@@ -883,6 +899,7 @@ namespace ThatsLit
 
         internal static float GetPoseFactor(float currentPoseLevel, float maxPoseLevel, bool isInPronePose)
         {
+            if (float.IsNaN(currentPoseLevel) || float.IsNaN(maxPoseLevel)) return 0.45f;
             if (maxPoseLevel <= 0f) maxPoseLevel = 1f;
             var pPoseFactor = currentPoseLevel / maxPoseLevel * 0.6f + 0.4f; // crouch: 0.4f
             if (isInPronePose) pPoseFactor -= 0.4f; // prone: 0
@@ -938,6 +955,7 @@ namespace ThatsLit
                 sizeInViewFactor *= Mathf.InverseLerp(0f, 90f, surfaceNormalAngle);
             }
 
+            sizeInViewFactor = Mathf.Clamp01(sizeInViewFactor);
             return base3x3TerrainScore * sizeInViewFactor;
         }
 

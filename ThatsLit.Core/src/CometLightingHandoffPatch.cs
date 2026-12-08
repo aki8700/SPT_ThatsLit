@@ -3,6 +3,7 @@ using EFT;
 using HarmonyLib;
 using System;
 using System.Reflection;
+using System.Threading;
 
 namespace ThatsLit
 {
@@ -34,6 +35,9 @@ namespace ThatsLit
             if (parameters.Length < 2)
                 return null;
 
+            if (parameters[1].ParameterType != typeof(float).MakeByRefType())
+                return null;
+
             var enemyType = parameters[0].ParameterType;
             if (enemyType == null || enemyType.IsByRef)
                 return null;
@@ -45,12 +49,26 @@ namespace ThatsLit
         protected override MethodBase GetTargetMethod()
         {
             var target = TryResolveTarget(out var getter);
-            enemyInfoOf = getter;
+            Volatile.Write(ref enemyInfoOf, getter);
             return target;
         }
 
         [PatchPrefix]
         public static bool PatchPrefix(object __0)
-            => __0 == null || enemyInfoOf == null || !SeenCoefPatch.AppliesBrightness(enemyInfoOf(__0));
+        {
+            if (__0 == null)
+                return true;
+
+            var getter = Volatile.Read(ref enemyInfoOf);
+            if (getter == null)
+                return true;
+
+            if (ThatsLitPlugin.DarknessImpactScaleOffset == null
+                || ThatsLitPlugin.BrightnessImpactScaleOffset == null
+                || (ThatsLitPlugin.DarknessImpactScale <= 0f && ThatsLitPlugin.BrightnessImpactScale <= 0f))
+                return true;
+
+            return !SeenCoefPatch.AppliesBrightness(getter(__0));
+        }
     }
 }

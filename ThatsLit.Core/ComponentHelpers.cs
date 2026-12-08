@@ -1,13 +1,14 @@
-﻿
-using System.Collections.Generic;
+using System;
+using System.Collections.Concurrent;
 using System.Reflection;
 using UnityEngine;
-using System;
 
 namespace ThatsLit.Helpers
 {
-    internal class ComponentHelpers
+    internal static class ComponentHelpers
     {
+        private static readonly ConcurrentDictionary<Type, MethodInfo> DisposeMethods = new ConcurrentDictionary<Type, MethodInfo>();
+
         public static T AddOrDestroyComponent<T, K>(T component, K condition) where T : Component where K : Component
         {
             if (component == null && condition != null)
@@ -17,6 +18,7 @@ namespace ThatsLit.Helpers
             else if (component != null && condition == null)
             {
                 DestroyComponent(component);
+                return null;
             }
             return component;
         }
@@ -25,13 +27,17 @@ namespace ThatsLit.Helpers
         {
             if (component == null)
             {
-                LogDebug("Component is already null, no need to dispose");
+                Logger.LogDebug("Component is already null, no need to dispose");
                 return;
             }
 
             try
             {
-                if (TryGetDisposeMethod<T>(out var disposeMethod))
+                if (component is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+                else if (TryGetDisposeMethod(component.GetType(), out var disposeMethod))
                 {
                     disposeMethod.Invoke(component, null);
                 }
@@ -54,44 +60,24 @@ namespace ThatsLit.Helpers
             }
         }
 
-        private static bool TryGetDisposeMethod<T>(out MethodInfo methodInfo)
+        private static bool TryGetDisposeMethod(Type type, out MethodInfo methodInfo)
         {
-            methodInfo = null;
-            Type type = typeof(T);
-            if (!NoDisposeMethods.Contains(type.Name) && !DisposeMethods.ContainsKey(type))
+            methodInfo = DisposeMethods.GetOrAdd(type, t =>
             {
-                methodInfo = type.GetMethod("Dispose");
-                if (methodInfo != null)
+                var found = t.GetMethod("Dispose", Type.EmptyTypes);
+                if (found != null)
                 {
-                    LogDebug($"Caching Dispose Method {type.Name}");
-                    DisposeMethods.Add(type, methodInfo);
+                    Logger.LogDebug($"Caching Dispose Method {t.FullName}");
                 }
-                else
-                {
-                    NoDisposeMethods.Add(type.Name);
-                }
-            }
-            else if (DisposeMethods.ContainsKey(type))
-            {
-                methodInfo = DisposeMethods[type];
-            }
+                return found;
+            });
             return methodInfo != null;
         }
 
-        private static readonly List<string> NoDisposeMethods = new List<string>();
-
         private static void LogError(Exception ex, string message)
         {
-            Logger.LogError($"{message} Error");
-            Logger.LogError(ex);
+            Logger.LogError($"{message} Error: {ex}");
         }
-        private static void LogDebug(string message)
-        {
-            Logger.LogDebug(message);
-        }
-
-
-        private static readonly Dictionary<Type, MethodInfo> DisposeMethods = new Dictionary<Type, MethodInfo>();
 
         public static T GetOrAddComponent<T, K>(K original) where T : Component where K : Component
         {

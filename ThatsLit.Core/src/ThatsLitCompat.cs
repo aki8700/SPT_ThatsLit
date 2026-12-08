@@ -50,6 +50,9 @@ namespace ThatsLit
             new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase),
             new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase));
 
+        private static bool _isLoaded;
+        public static bool IsLoaded => Volatile.Read(ref _isLoaded);
+
         public static Dictionary<string, ScopeTemplate> ScopeTemplates    => Volatile.Read(ref _snapshot).ScopeTemplates;
         public static Dictionary<string, Scope> Scopes                    => Volatile.Read(ref _snapshot).Scopes;
         public static Dictionary<string, GoggleTemplate> GoggleTemplates  => Volatile.Read(ref _snapshot).GoggleTemplates;
@@ -64,12 +67,37 @@ namespace ThatsLit
         private static readonly ConcurrentDictionary<string, byte> reportedUnlisted = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// Looks up a device ID against a single atomic snapshot, checking ExtraDevices before Devices.
+        /// </summary>
+        internal static bool TryResolveDevice(string id, out Device device, out bool isExtra)
+        {
+            device = null;
+            isExtra = false;
+            if (string.IsNullOrWhiteSpace(id)) return false;
+
+            var snap = Volatile.Read(ref _snapshot);
+            if (snap.ExtraDevices.TryGetValue(id, out var extra) && extra?.ResolveTemplate(snap.DeviceTemplates) != null)
+            {
+                device = extra;
+                isExtra = true;
+                return true;
+            }
+            if (snap.Devices.TryGetValue(id, out var regular) && regular?.ResolveTemplate(snap.DeviceTemplates) != null)
+            {
+                device = regular;
+                isExtra = false;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Goggles without an entry get a generic vanilla template chosen by the game's own mask type.
         /// </summary>
         internal static GoggleTemplate FindGoggle (NightVisionComponent goggle)
         {
             Item item = goggle?.Item;
-            if (item == null || string.IsNullOrEmpty(item.StringTemplateId)) return null;
+            if (item == null || string.IsNullOrWhiteSpace(item.StringTemplateId)) return null;
 
             var snap = Volatile.Read(ref _snapshot);
             if (snap.Goggles.TryGetValue(item.StringTemplateId, out var listed))
@@ -99,7 +127,7 @@ namespace ThatsLit
         internal static ScopeTemplate FindScope (SightComponent sight)
         {
             Item item = sight?.Item;
-            if (item == null || string.IsNullOrEmpty(item.StringTemplateId)) return null;
+            if (item == null || string.IsNullOrWhiteSpace(item.StringTemplateId)) return null;
 
             var snap = Volatile.Read(ref _snapshot);
             if (snap.Scopes.TryGetValue(item.StringTemplateId, out var listed))
@@ -112,10 +140,11 @@ namespace ThatsLit
 
         /// <summary>
         /// Logs each unlisted item once per compat snapshot. Thread-safe.
+        /// Skips logging until the initial compat load has completed to avoid false positives.
         /// </summary>
         internal static void ReportUnlisted (Item item, string detail)
         {
-            if (item == null || string.IsNullOrEmpty(item.StringTemplateId)) return;
+            if (!IsLoaded || item == null || string.IsNullOrWhiteSpace(item.StringTemplateId)) return;
             if (reportedUnlisted.TryAdd(item.StringTemplateId, 0))
                 Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.Template?._name ?? "unknown"} ({item.StringTemplateId}): {detail}.");
         }
@@ -174,6 +203,8 @@ namespace ThatsLit
             {
                 if (running != null && !running.IsCompleted) return running;
 
+                bool debugCompat = ThatsLitPlugin.DebugCompat?.Value == true;
+
                 var task = Task.Run(() => {
                     var scopeTemplates   = new Dictionary<string, ScopeTemplate>(StringComparer.OrdinalIgnoreCase);
                     var scopes           = new Dictionary<string, Scope>(StringComparer.OrdinalIgnoreCase);
@@ -215,38 +246,38 @@ namespace ThatsLit
                     // Pass 1: load all templates across all compat files so cross-file references are order-independent
                     foreach (var f in loaded)
                     {
-                        if (ThatsLitPlugin.DebugCompat.Value)
+                        if (debugCompat)
                             Logger.LogWarning($"[That's Lit Debug] Loading compat file: { f.FilePath }");
 
                         if (f.scopeTemplates != null)
                         foreach (var c in f.scopeTemplates)
                         {
-                            if (c == null || string.IsNullOrEmpty(c.name)) continue;
+                            if (c == null || string.IsNullOrWhiteSpace(c.name)) continue;
                             scopeTemplates[c.name] = c;
-                            if (ThatsLitPlugin.DebugCompat.Value)
+                            if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Scope Template: { c.name }");
                         }
 
                         if (f.goggleTemplates != null)
                         foreach (var c in f.goggleTemplates)
                         {
-                            if (c == null || string.IsNullOrEmpty(c.name)) continue;
+                            if (c == null || string.IsNullOrWhiteSpace(c.name)) continue;
                             goggleTemplates[c.name] = c;
-                            if (ThatsLitPlugin.DebugCompat.Value)
+                            if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Goggle Template: { c.name }");
                         }
 
                         if (f.deviceTemplates != null)
                         foreach (var c in f.deviceTemplates)
                         {
-                            if (c == null || string.IsNullOrEmpty(c.name)) continue;
+                            if (c == null || string.IsNullOrWhiteSpace(c.name)) continue;
                             if (c.modes == null || c.modes.Length == 0)
                             {
                                 Logger.LogError($"[That's Lit] Device Template: { c.name } have 0 mode defined");
                                 // continue; // keep it for references
                             }
                             deviceTemplates[c.name] = c;
-                            if (ThatsLitPlugin.DebugCompat.Value)
+                            if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Device Template: { c.name }");
                         }
                     }
@@ -257,7 +288,7 @@ namespace ThatsLit
                         if (f.scopes != null)
                         foreach (var c in f.scopes)
                         {
-                            if (c == null || string.IsNullOrEmpty(c.id)) continue;
+                            if (c == null || string.IsNullOrWhiteSpace(c.id)) continue;
                             var templateInstance = c.ResolveTemplate(scopeTemplates);
                             if (templateInstance == null)
                             {
@@ -265,14 +296,14 @@ namespace ThatsLit
                                 continue;
                             }
                             scopes[c.id] = c;
-                            if (ThatsLitPlugin.DebugCompat.Value)
+                            if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Scope: { c.id }");
                         }
 
                         if (f.goggles != null)
                         foreach (var c in f.goggles)
                         {
-                            if (c == null || string.IsNullOrEmpty(c.id)) continue;
+                            if (c == null || string.IsNullOrWhiteSpace(c.id)) continue;
                             var templateInstance = c.ResolveTemplate(goggleTemplates);
                             if (templateInstance == null)
                             {
@@ -280,14 +311,14 @@ namespace ThatsLit
                                 continue;
                             }
                             goggles[c.id] = c;
-                            if (ThatsLitPlugin.DebugCompat.Value)
+                            if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Goggle: { c.id }");
                         }
 
                         if (f.devices != null)
                         foreach (var c in f.devices)
                         {
-                            if (c == null || string.IsNullOrEmpty(c.id)) continue;
+                            if (c == null || string.IsNullOrWhiteSpace(c.id)) continue;
                             var templateInstance = c.ResolveTemplate(deviceTemplates);
                             if (templateInstance == null)
                             {
@@ -301,14 +332,14 @@ namespace ThatsLit
                             }
 
                             devices[c.id] = c;
-                            if (ThatsLitPlugin.DebugCompat.Value)
+                            if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Device: { c.id }");
                         }
 
                         if (f.extraDevices != null)
                         foreach (var c in f.extraDevices)
                         {
-                            if (c == null || string.IsNullOrEmpty(c.id)) continue;
+                            if (c == null || string.IsNullOrWhiteSpace(c.id)) continue;
                             var templateInstance = c.ResolveTemplate(deviceTemplates);
                             if (templateInstance == null)
                             {
@@ -321,7 +352,7 @@ namespace ThatsLit
                                 continue;
                             }
                             extraDevices[c.id] = c;
-                            if (ThatsLitPlugin.DebugCompat.Value)
+                            if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Extra Device: { c.id }");
                         }
                     }
@@ -334,6 +365,7 @@ namespace ThatsLit
                         deviceTemplates,
                         devices,
                         extraDevices));
+                    Volatile.Write(ref _isLoaded, true);
                     reportedUnlisted.Clear();
                 }).ContinueWith(t => {
                     if (t.IsFaulted && t.Exception != null) Logger.LogError(t.Exception.Flatten());
@@ -352,11 +384,13 @@ namespace ThatsLit
             private DeviceTemplate templateInstance;
             internal DeviceTemplate ResolveTemplate(Dictionary<string, DeviceTemplate> templates)
             {
-                if (templateInstance == null && !string.IsNullOrEmpty(template) && templates != null)
+                var cached = Volatile.Read(ref templateInstance);
+                if (cached == null && !string.IsNullOrWhiteSpace(template) && templates != null)
                 {
-                    templates.TryGetValue(template, out templateInstance);
+                    if (templates.TryGetValue(template, out cached))
+                        Volatile.Write(ref templateInstance, cached);
                 }
-                return templateInstance;
+                return cached;
             }
             public DeviceTemplate TemplateInstance => ResolveTemplate(ThatsLitCompat.DeviceTemplates);
         }
@@ -384,11 +418,13 @@ namespace ThatsLit
             private GoggleTemplate templateInstance;
             internal GoggleTemplate ResolveTemplate(Dictionary<string, GoggleTemplate> templates)
             {
-                if (templateInstance == null && !string.IsNullOrEmpty(template) && templates != null)
+                var cached = Volatile.Read(ref templateInstance);
+                if (cached == null && !string.IsNullOrWhiteSpace(template) && templates != null)
                 {
-                    templates.TryGetValue(template, out templateInstance);
+                    if (templates.TryGetValue(template, out cached))
+                        Volatile.Write(ref templateInstance, cached);
                 }
-                return templateInstance;
+                return cached;
             }
             public GoggleTemplate TemplateInstance => ResolveTemplate(ThatsLitCompat.GoggleTemplates);
         }
@@ -459,11 +495,13 @@ namespace ThatsLit
             private ScopeTemplate templateInstance;
             internal ScopeTemplate ResolveTemplate(Dictionary<string, ScopeTemplate> templates)
             {
-                if (templateInstance == null && !string.IsNullOrEmpty(template) && templates != null)
+                var cached = Volatile.Read(ref templateInstance);
+                if (cached == null && !string.IsNullOrWhiteSpace(template) && templates != null)
                 {
-                    templates.TryGetValue(template, out templateInstance);
+                    if (templates.TryGetValue(template, out cached))
+                        Volatile.Write(ref templateInstance, cached);
                 }
-                return templateInstance;
+                return cached;
             }
             public ScopeTemplate TemplateInstance => ResolveTemplate(ThatsLitCompat.ScopeTemplates);
         }
