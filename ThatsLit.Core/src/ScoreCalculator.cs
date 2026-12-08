@@ -69,6 +69,7 @@ namespace ThatsLit
             
             FrameStats thisFrame = default;
             thisFrame.cloudiness = cloud;
+            bool isFirstSample = !player.hasAnyPixelSample;
             bool hasPixelSample = CompleteCountPixels(player, out thisFrame.pxS, out thisFrame.pxH, out thisFrame.pxHM, out thisFrame.pxM, out thisFrame.pxML, out thisFrame.pxL, out thisFrame.pxD, out thisFrame.lum, out float lumNonDark, out thisFrame.pixels);
             if (player.IsProxy)
             {
@@ -78,17 +79,31 @@ namespace ThatsLit
             {
                 return player.frame0.multiFrameLitScore;
             }
-            player.frame5 = player.frame4;
-            player.frame4 = player.frame3;
-            player.frame3 = player.frame2;
-            player.frame2 = player.frame1;
-            player.frame1 = player.frame0;
+            if (!isFirstSample)
+            {
+                player.frame5 = player.frame4;
+                player.frame4 = player.frame3;
+                player.frame3 = player.frame2;
+                player.frame2 = player.frame1;
+                player.frame1 = player.frame0;
+            }
             if (thisFrame.pixels == 0) thisFrame.pixels = RESOLUTION * RESOLUTION;
             thisFrame.avgLum = thisFrame.lum / (float)thisFrame.pixels;
             int nonDark = thisFrame.pixels - thisFrame.pxD;
             thisFrame.avgLumNonDark = nonDark > 0 ? lumNonDark / nonDark : 0f;
-            thisFrame.avgLumMultiFrames = (thisFrame.avgLum + player.frame1.avgLum + player.frame2.avgLum + player.frame3.avgLum + player.frame4.avgLum + player.frame5.avgLum) / 6f;
-            player.UpdateLumTrackers(thisFrame.avgLumMultiFrames);
+            if (isFirstSample)
+            {
+                thisFrame.avgLumMultiFrames = thisFrame.avgLum;
+                player.lum1s = thisFrame.avgLum;
+                player.lum3s = thisFrame.avgLum;
+                player.lum10s = thisFrame.avgLum;
+                player.frame1 = player.frame2 = player.frame3 = player.frame4 = player.frame5 = thisFrame;
+            }
+            else
+            {
+                thisFrame.avgLumMultiFrames = (thisFrame.avgLum + player.frame1.avgLum + player.frame2.avgLum + player.frame3.avgLum + player.frame4.avgLum + player.frame5.avgLum) / 6f;
+                player.UpdateLumTrackers(thisFrame.avgLumMultiFrames);
+            }
             
             float insideTime = Time.time - player.Player.lastOutside;
             if (insideTime < 0) insideTime = 0;
@@ -131,7 +146,8 @@ namespace ThatsLit
             // =====
             if (gameWorld.IsWinter) // Debuff from winter environment when outside
             {
-                ambienceScore *= 1 + 0.2f * Mathf.Clamp01((sunLightScore + moonLightScore) / 0.5f) * Mathf.InverseLerp(1.2f, 0.2f, insideTime);
+                ambienceScore += 0.2f * Mathf.Clamp01((sunLightScore + moonLightScore) / 0.5f) * Mathf.InverseLerp(1.2f, 0.2f, insideTime);
+                ambienceScore = Mathf.Clamp(ambienceScore, MinBaseAmbienceScore, 1f);
             }
 
             // =====
@@ -248,17 +264,24 @@ namespace ThatsLit
             thisFrame.ambienceScore = ambienceScore;
             thisFrame.baseAmbienceScore = baseAmbienceScore;
 
-            var topScoreMultiFrames = player.FindHighestScoreRecentFrame(true, lumScore);
-            var bottomScoreMultiFrames = player.FindLowestScoreRecentFrame(true, lumScore);
-            float sum6 = thisFrame.score
-                       + player.frame1.score
-                       + player.frame2.score
-                       + player.frame3.score
-                       + player.frame4.score
-                       + player.frame5.score;
-            thisFrame.multiFrameLitScore = Mathf.Clamp((sum6 - bottomScoreMultiFrames + topScoreMultiFrames) / 6f, -1f, 1f);
-
-            player.frame0 = thisFrame;
+            if (isFirstSample)
+            {
+                thisFrame.multiFrameLitScore = thisFrame.score;
+                player.frame0 = player.frame1 = player.frame2 = player.frame3 = player.frame4 = player.frame5 = thisFrame;
+            }
+            else
+            {
+                var topScoreMultiFrames = player.FindHighestScoreRecentFrame(true, lumScore);
+                var bottomScoreMultiFrames = player.FindLowestScoreRecentFrame(true, lumScore);
+                float sum6 = thisFrame.score
+                           + player.frame1.score
+                           + player.frame2.score
+                           + player.frame3.score
+                           + player.frame4.score
+                           + player.frame5.score;
+                thisFrame.multiFrameLitScore = Mathf.Clamp((sum6 - bottomScoreMultiFrames + topScoreMultiFrames) / 6f, -1f, 1f);
+                player.frame0 = thisFrame;
+            }
 
             return thisFrame.multiFrameLitScore;
 
@@ -377,7 +400,7 @@ namespace ThatsLit
                 counted = player.persistentCounted,
                 lum = player.persistentLum
             };
-            player.CountingJobHandle = player.PixelCountingJob.Schedule(tex.Length, tex.Length / 64);
+            player.CountingJobHandle = player.PixelCountingJob.Schedule(tex.Length, Mathf.Max(1, tex.Length / 64));
             player.hasPendingCount = true;
             // Logger.LogInfo(string.Format("F{0} Counting {1} px in batches of {2}", Time.frameCount, tex.Length, tex.Length / 64));
         }
@@ -393,7 +416,8 @@ namespace ThatsLit
             {
                 job.tex = default;
                 player.PixelCountingJob = job;
-                player.DisposeBuffers(); // A proxy never counts locally
+                if (player.hasPendingCount || player.persistentThresholds.IsCreated || player.persistentCounted.IsCreated || player.persistentLum.IsCreated)
+                    player.DisposeBuffers(); // A proxy never counts locally
                 return false;
             }
             // Nothing scheduled since the last completion: reuse a cached angle sample when enabled,
@@ -721,6 +745,8 @@ namespace ThatsLit
                 return 1f - 0.3f * GetTimeProgress(time, 15, 20);
             else if (time >= 20 && time < 21.5f) // 0.5 ~ 0f
                 return 0.7f * (1f - GetTimeProgress(time, 20, 21.5f));
+            else if (time >= 21.5f && time < 22f)
+                return 0f;
             else return base.CalculateSunLightTimeFactor(locationId, time);
         }
     }
@@ -799,7 +825,11 @@ namespace ThatsLit
             bool isParking = false;
             data.IsOverhead = false;
 
-            if (Physics.Raycast(new Ray(player.Player.Player.MainParts[BodyPartType.head].Position, Vector3.up), out var hit, 5, LayersMaskController.LowPolyColliderLayerMask))
+            var mainParts = player.Player?.Player?.MainParts;
+            if (mainParts != null
+             && mainParts.TryGetValue(BodyPartType.head, out var headPart)
+             && headPart != null
+             && Physics.Raycast(new Ray(headPart.Position, Vector3.up), out var hit, 5, LayersMaskController.LowPolyColliderLayerMask))
             {
                 data.IsOverhead = true;
                 if (player.Player.transform.position.y < 23.5f)
@@ -830,7 +860,7 @@ namespace ThatsLit
             else if (data != null && data.IsOverhead)
             {
                 // Enhance indoor darkness in daytime
-                if (this.CalculateSunLightTimeFactor(locationId, Utility.GetInGameDayTime()) > 0.05f)
+                if (this.CalculateSunLightTimeFactor(locationId, time) > 0.05f)
                 {
                     return Mathf.Lerp(base.CalculateBaseAmbienceScore(locationId, time, cloud, player), -0.54f, 0.7f * Mathf.InverseLerp(2f, 7f, Time.time - player.Player.lastOutside) * (player.Player.AmbienceShadowFactor));
                 }
@@ -861,7 +891,7 @@ namespace ThatsLit
         protected override float CalculateMoonLightTimeFactor(string locationId, float time)
         {
             if (time > 23.9f && time < 24f)
-                return 0.1f * (24f - time);
+                return 0.1f * GetTimeProgress(time, 23.9f, 24f);
             else if (time >= 0 && time < 3.5f) 
                 return 0.1f + 0.9f * GetTimeProgress(time, 0, 2f);
             else if (time >= 3.5f && time < 4.33f) 
@@ -869,7 +899,7 @@ namespace ThatsLit
             else if (time >= 4.33f && time < 4.416f) 
                 return 0.5f - 0.3f * GetTimeProgress(time,  4.33f, 4.416f); // How interesting, the moon lose its brightness in 5 mins
             else if (time >= 4.416f && time < 5)
-                return 0.3f * (1f - GetTimeProgress(time, 4.416f, 5f));
+                return 0.2f * (1f - GetTimeProgress(time, 4.416f, 5f));
             else return 0;
         }
 
@@ -944,8 +974,8 @@ namespace ThatsLit
                 return 0.8f - 0.4f * GetTimeProgress(time, 18, 20);
             else if (time >= 20 && time < 21.8f) // 0.3 ~ 0
                 return 0.4f - 0.4f * GetTimeProgress(time, 20, 21.8f);
-            else if (time >= 21.8 && time < 24) // 0 ~ 0.1
-                return 0.1f * GetTimeProgress(time, 22, 24); // city lights?
+            else if (time >= 21.8f && time < 24f) // 0 ~ 0.1
+                return 0.1f * GetTimeProgress(time, 21.8f, 24f); // city lights?
             else if (time >= 0 && time < 3) // 0 ~ 0.1
                 return 0.1f;
             else if (time >= 3 && time < 5) // 0.1 ~ 0
@@ -977,14 +1007,14 @@ namespace ThatsLit
 
             if (time >= 6 && time < 7.5f) // 0 ~ 0.35f
                 result = 0.35f * GetTimeProgress(time, 6, 7.5f);
-            else if (time >= 7.5f && time < 12f) // 0.5f ~ 1
-                result = 0.5f + 0.5f * GetTimeProgress(time, 7.5f, 12);
+            else if (time >= 7.5f && time < 12f) // 0.35f ~ 1
+                result = 0.35f + 0.65f * GetTimeProgress(time, 7.5f, 12f);
             else if (time >= 12 && time < 15) // 1 ~ 1
                 return 1;
             else if (time >= 15 && time < 18) // 1 ~ 0.8f
                 return 1f - 0.2f * GetTimeProgress(time, 15, 18);
-            else if (time >= 18 && time < 20) // 1 ~ 0.3f
-                result = 0.8f - 0.4f * GetTimeProgress(time, 18, 20);
+            else if (time >= 18 && time < 20) // 0.8f ~ 0.3f
+                result = 0.8f - 0.5f * GetTimeProgress(time, 18, 20);
             else if (time >= 20 && time < 21.5f) // 0.3 ~ 0
                 result = 0.3f - 0.3f * GetTimeProgress(time, 20, 21.5f);
             else if (time >= 22 && time < 24) // 0 ~ 0.1
@@ -1001,9 +1031,13 @@ namespace ThatsLit
         // Try to cheat here
         protected override float CalculateBaseAmbienceScore(string locationId, float time, float cloud, PlayerLitScoreProfile player)
         {
-            float playerY = player.Player.Player.Transform.Original.position.y;
+            float baseScore = base.CalculateBaseAmbienceScore(locationId, time, cloud, player);
+            var origTransform = player.Player?.Player?.Transform?.Original;
+            if (origTransform == null)
+                return baseScore;
+            float playerY = origTransform.position.y;
             var reduction = Mathf.Clamp01((14.7f - playerY) / 1.5f) * 0.6f;
-            return Mathf.Max(base.CalculateBaseAmbienceScore(locationId, time, cloud, player) - reduction, MinBaseAmbienceScore);
+            return Mathf.Max(baseScore - reduction, MinBaseAmbienceScore);
         }
     }
 
