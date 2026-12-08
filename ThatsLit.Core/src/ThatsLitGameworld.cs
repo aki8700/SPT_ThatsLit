@@ -245,15 +245,17 @@ namespace ThatsLit
 
         internal void GetWeatherStats(out float fog, out float rain, out float cloud)
         {
-            if (WeatherController.Instance?.WeatherCurve == null)
+            var wc = WeatherController.Instance;
+            var curve = wc != null ? wc.WeatherCurve : null;
+            if (curve == null)
             {
-                fog = rain = cloud = 0;
+                fog = rain = cloud = 0f;
                 return;
             }
 
-            fog = WeatherController.Instance.WeatherCurve.Fog;
-            rain = WeatherController.Instance.WeatherCurve.Rain;
-            cloud = WeatherController.Instance.WeatherCurve.Cloudiness;
+            fog = curve.Fog;
+            rain = curve.Rain;
+            cloud = curve.Cloudiness;
         }
         private LayerMask foliageLayerMask;// PlayerSpiritAura is Visceral Bodies compat
         private FoliageSpatialGrid _foliageSpatialGrid;
@@ -272,6 +274,12 @@ namespace ThatsLit
             _foliageSpatialGrid = null;
             _foliageGridAttempted = false;
             _foliageInstanceNames.Clear();
+            terrainProxies.Clear();
+            terrainDetailManagers.Clear();
+            terrainSpatialPartitions.Clear();
+            detailPrototypeCache.Clear();
+            lastTerrainCollider = null;
+            lastColliderTerrain = null;
         }
 
         // Same pattern/replacement as the former per-call static Regex.Replace; RegexOptions.Compiled does not change matching semantics.
@@ -888,7 +896,15 @@ namespace ThatsLit
             }
             manager = currentManager;
 
-            if (IsInitializingInstances(manager) || !manager.enabled || !manager.isInitialized)
+            if (!manager.enabled)
+            {
+                terrainSpatialPartitions.Remove(terrain);
+                detailPrototypeCache.Remove(manager);
+                isInitializing = false;
+                return false;
+            }
+
+            if (IsInitializingInstances(manager) || !manager.isInitialized)
             {
                 terrainSpatialPartitions.Remove(terrain);
                 detailPrototypeCache.Remove(manager);
@@ -1045,6 +1061,8 @@ namespace ThatsLit
 
             if (!HasActiveDetailManager())
             {
+                if (player.HasValidSample)
+                    ClearTerrainDetailSample(player, position, markValidSample: false);
                 player.NextInitRetryTime = Time.time + 0.5f;
                 return;
             }
@@ -1077,6 +1095,8 @@ namespace ThatsLit
             {
                 if (isInitializing)
                 {
+                    if (player.HasValidSample)
+                        ClearTerrainDetailSample(player, position, markValidSample: false);
                     player.NextInitRetryTime = Time.time + 0.5f;
                     return;
                 }
@@ -1169,22 +1189,30 @@ namespace ThatsLit
                         }
                         else if (posY >= resolution && posX >= resolution)
                         {
-                            Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.rightNeighbor : (terrain.rightNeighbor != null ? terrain.rightNeighbor.topNeighbor : null);
+                            Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.rightNeighbor : null;
+                            if (neighbor == null && terrain.rightNeighbor != null)
+                                neighbor = terrain.rightNeighbor.topNeighbor;
                             count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY >= resolution && posX < 0)
                         {
-                            Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.leftNeighbor : (terrain.leftNeighbor != null ? terrain.leftNeighbor.topNeighbor : null);
+                            Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.leftNeighbor : null;
+                            if (neighbor == null && terrain.leftNeighbor != null)
+                                neighbor = terrain.leftNeighbor.topNeighbor;
                             count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY < 0 && posX >= resolution)
                         {
-                            Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.rightNeighbor : (terrain.rightNeighbor != null ? terrain.rightNeighbor.bottomNeighbor : null);
+                            Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.rightNeighbor : null;
+                            if (neighbor == null && terrain.rightNeighbor != null)
+                                neighbor = terrain.rightNeighbor.bottomNeighbor;
                             count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY < 0 && posX < 0)
                         {
-                            Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.leftNeighbor : (terrain.leftNeighbor != null ? terrain.leftNeighbor.bottomNeighbor : null);
+                            Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.leftNeighbor : null;
+                            if (neighbor == null && terrain.leftNeighbor != null)
+                                neighbor = terrain.leftNeighbor.bottomNeighbor;
                             count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
 
