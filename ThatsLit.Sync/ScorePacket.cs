@@ -26,6 +26,8 @@ namespace ThatsLit.Sync
         {
             if (reader == null || reader.AvailableBytes < V1PayloadSize)
             {
+                if (reader != null && reader.AvailableBytes > 0)
+                    reader.SkipBytes(reader.AvailableBytes);
                 this = default;
                 return;
             }
@@ -35,6 +37,8 @@ namespace ThatsLit.Sync
             {
                 if (reader.AvailableBytes < PayloadSize - 1)
                 {
+                    if (reader.AvailableBytes > 0)
+                        reader.SkipBytes(reader.AvailableBytes);
                     this = default;
                     return;
                 }
