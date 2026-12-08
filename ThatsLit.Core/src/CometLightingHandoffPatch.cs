@@ -27,23 +27,54 @@ namespace ThatsLit
             if (plugin == null)
                 return null;
 
-            var method = AccessTools.Method(plugin, "ApplyLocalExposure");
-            if (method == null || method.ReturnType != typeof(void))
+            var methods = AccessTools.GetDeclaredMethods(plugin);
+            if (methods == null)
                 return null;
 
-            var parameters = method.GetParameters();
-            if (parameters.Length < 2)
-                return null;
+            MethodInfo fallbackMethod = null;
+            Func<object, EnemyInfo> fallbackGetter = null;
+            Type floatByRef = typeof(float).MakeByRefType();
 
-            if (parameters[1].ParameterType != typeof(float).MakeByRefType())
-                return null;
+            for (int i = 0; i < methods.Count; i++)
+            {
+                var method = methods[i];
+                if (method == null
+                    || method.Name != "ApplyLocalExposure"
+                    || method.IsGenericMethod
+                    || method.ContainsGenericParameters
+                    || method.ReturnType != typeof(void))
+                    continue;
 
-            var enemyType = parameters[0].ParameterType;
-            if (enemyType == null || enemyType.IsByRef)
-                return null;
+                var parameters = method.GetParameters();
+                if (parameters.Length < 2)
+                    continue;
 
-            getter = SainEnemy.TryCreateEnemyInfoGetter(enemyType);
-            return getter != null ? method : null;
+                if (parameters[1].ParameterType != floatByRef)
+                    continue;
+
+                var enemyType = parameters[0].ParameterType;
+                if (enemyType == null || enemyType.IsByRef)
+                    continue;
+
+                var candidateGetter = SainEnemy.TryCreateEnemyInfoGetter(enemyType);
+                if (candidateGetter == null)
+                    continue;
+
+                if (parameters.Length == 2)
+                {
+                    getter = candidateGetter;
+                    return method;
+                }
+
+                if (fallbackMethod == null)
+                {
+                    fallbackMethod = method;
+                    fallbackGetter = candidateGetter;
+                }
+            }
+
+            getter = fallbackGetter;
+            return fallbackMethod;
         }
 
         protected override MethodBase GetTargetMethod()
@@ -63,9 +94,15 @@ namespace ThatsLit
             if (getter == null)
                 return true;
 
-            if (ThatsLitPlugin.DarknessImpactScaleOffset == null
-                || ThatsLitPlugin.BrightnessImpactScaleOffset == null
-                || (ThatsLitPlugin.DarknessImpactScale <= 0f && ThatsLitPlugin.BrightnessImpactScale <= 0f))
+            bool delaysDarkness = ThatsLitPlugin.DarknessImpactScaleOffset != null
+                && ThatsLitPlugin.FinalImpactScaleDelaying != null
+                && ThatsLitPlugin.DarknessImpactScale > 0f
+                && ThatsLitPlugin.FinalImpactScaleDelaying.Value > 0f;
+            bool speedsBrightness = ThatsLitPlugin.BrightnessImpactScaleOffset != null
+                && ThatsLitPlugin.FinalImpactScaleFastening != null
+                && ThatsLitPlugin.BrightnessImpactScale > 0f
+                && ThatsLitPlugin.FinalImpactScaleFastening.Value > 0f;
+            if (!delaysDarkness && !speedsBrightness)
                 return true;
 
             return !SeenCoefPatch.AppliesBrightness(getter(__0));

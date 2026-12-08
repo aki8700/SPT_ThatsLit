@@ -14,6 +14,12 @@ namespace ThatsLit
 {
     public class ExtraVisibleDistancePatch : ModulePatch
     {
+        private static float GetFogFactor()
+        {
+            var weather = EFT.Weather.WeatherController.Instance;
+            float fog = (weather != null && weather.WeatherCurve != null) ? weather.WeatherCurve.Fog : 0f;
+            return Mathf.InverseLerp(0f, 0.35f, fog);
+        }
 
         protected override MethodBase GetTargetMethod()
         {
@@ -41,8 +47,10 @@ namespace ThatsLit
                 ? look.ENEMY_LIGHT_ADD
                 : 1f;
             // Separate EFT's vanilla base (1 or ENEMY_LIGHT_ADD) so SAIN's -VisibleDist rejection is still caught when a flashlight is active.
-            if (vd + (__result - vanillaBase) <= 0.5f) return;
+            float sainEffective = vd + (__result - vanillaBase);
+            if (!(sainEffective > 0.5f) || float.IsInfinity(sainEffective)) return;
             float effectiveDist = vd + __result;
+            if (float.IsNaN(effectiveDist) || float.IsInfinity(effectiveDist)) return;
 
             ThatsLitPlugin.swExtraVisDis.MaybeResume();
             try
@@ -98,7 +106,9 @@ namespace ThatsLit
                 }
                 else
                 {
-                    EFT.InventoryLogic.SightComponent sightMod = __instance.Owner?.GetPlayer?.ProceduralWeaponAnimation?.CurrentAimingMod;
+                    var botPlayer = __instance.Owner.GetPlayer;
+                    var pwa = botPlayer != null ? botPlayer.ProceduralWeaponAnimation : null;
+                    EFT.InventoryLogic.SightComponent sightMod = pwa != null ? pwa.CurrentAimingMod : null;
                     if (sightMod != null)
                     {
                         var scope = ThatsLitCompat.FindScope(sightMod);
@@ -127,7 +137,7 @@ namespace ThatsLit
                     FrameStats frame0 = player.PlayerLitScoreProfile.frame0;
                     if (nvgActive && frame0.ambienceScore < 0) // Base + Sun/Moon < 0
                     {
-                        float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
+                        float fogFactor = GetFogFactor();
                         float scale;
                         if (player.LightAndLaserState.IRLight || player.LightAndLaserState.IRLightSub)
                             scale = 3.5f;
@@ -157,7 +167,7 @@ namespace ThatsLit
                     }
                     else if (!nvgActive && frame0.ambienceScore > 0) // Base + Sun/Moon > 0
                     {
-                        float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
+                        float fogFactor = GetFogFactor();
                         float compensation = look.MIDDLE_DIST - originalDist;
                         if (compensation > 0)
                         {
@@ -170,7 +180,7 @@ namespace ThatsLit
                     }
                     else if (!nvgActive)
                     {
-                        float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
+                        float fogFactor = GetFogFactor();
                         float litDiff = frame0.multiFrameLitScore - frame0.baseAmbienceScore; // The visibility provided by sun/moon + lightings
                         litDiff = Mathf.InverseLerp(0, 2, litDiff);
                         litDiff *= 1f - fogFactor;

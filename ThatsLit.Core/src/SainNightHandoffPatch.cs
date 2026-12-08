@@ -24,23 +24,53 @@ namespace ThatsLit
             if (type == null)
                 return null;
 
-            var method = AccessTools.Method(type, "CalcTimeModifier");
-            if (method == null || method.ReturnType != typeof(float))
+            var methods = AccessTools.GetDeclaredMethods(type);
+            if (methods == null)
                 return null;
 
-            var parameters = method.GetParameters();
-            if (parameters.Length < 2)
-                return null;
+            MethodInfo fallbackMethod = null;
+            Func<object, EnemyInfo> fallbackGetter = null;
 
-            if (parameters[0].ParameterType != typeof(bool))
-                return null;
+            for (int i = 0; i < methods.Count; i++)
+            {
+                var method = methods[i];
+                if (method == null
+                    || method.Name != "CalcTimeModifier"
+                    || method.IsGenericMethod
+                    || method.ContainsGenericParameters
+                    || method.ReturnType != typeof(float))
+                    continue;
 
-            var enemyType = parameters[1].ParameterType;
-            if (enemyType == null || enemyType.IsByRef)
-                return null;
+                var parameters = method.GetParameters();
+                if (parameters.Length < 2)
+                    continue;
 
-            getter = SainEnemy.TryCreateEnemyInfoGetter(enemyType);
-            return getter != null ? method : null;
+                if (parameters[0].ParameterType != typeof(bool))
+                    continue;
+
+                var enemyType = parameters[1].ParameterType;
+                if (enemyType == null || enemyType.IsByRef)
+                    continue;
+
+                var candidateGetter = SainEnemy.TryCreateEnemyInfoGetter(enemyType);
+                if (candidateGetter == null)
+                    continue;
+
+                if (parameters.Length == 2)
+                {
+                    getter = candidateGetter;
+                    return method;
+                }
+
+                if (fallbackMethod == null)
+                {
+                    fallbackMethod = method;
+                    fallbackGetter = candidateGetter;
+                }
+            }
+
+            getter = fallbackGetter;
+            return fallbackMethod;
         }
 
         protected override MethodBase GetTargetMethod()
