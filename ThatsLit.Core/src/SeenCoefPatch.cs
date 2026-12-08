@@ -88,8 +88,9 @@ namespace ThatsLit
 
             var original = seenSec;
 
-            if (player.DebugInfo != null && ThatsLitPlayer.IsDebugSampleFrame)
+            if (player.DebugInfo != null && ThatsLitPlayer.IsDebugSampleFrame && player.DebugInfo.lastDebugResetFrame != Time.frameCount)
             {
+                player.DebugInfo.lastDebugResetFrame = Time.frameCount;
                 player.DebugInfo.calcedLastFrame = 0;
                 player.DebugInfo.IsBushRatting = false;
             }
@@ -127,6 +128,7 @@ namespace ThatsLit
                     ? player.Player.Physical.MaxPoseLevel
                     : 1f;
                 float pPoseFactor = Utility.GetPoseFactor(player.Player.PoseLevel, maxPoseLevel, isInPronePose);
+                pPoseFactor = Mathf.Max(pPoseFactor, 0.05f);
 
                 float rand1 = UnityEngine.Random.Range(0f, 1f);
                 float rand2 = UnityEngine.Random.Range(0f, 1f);
@@ -209,7 +211,6 @@ namespace ThatsLit
                     if (sightMod != null)
                         activeScope = ThatsLitCompat.FindScope(sightMod);
                     if (activeScope != null) {
-                        if (rand1 < 0.1f && sightMod.ScopesCount > 0) sightMod.SetScopeMode(UnityEngine.Random.Range(0, sightMod.ScopesCount), UnityEngine.Random.Range(0, 2));
                         float currentZoom = sightMod.GetCurrentOpticZoom();
                         if (!(currentZoom > 0f) || float.IsInfinity(currentZoom)) currentZoom = 1f;
 
@@ -251,7 +252,8 @@ namespace ThatsLit
 
                 bool nearestAI = false;
                 float currentBotDistanceSqr = (player.Player.Position - __instance.Owner.Position).sqrMagnitude;
-                if (player.lastNearest == null || (player.Player.Position - player.lastNearest.Position).sqrMagnitude > currentBotDistanceSqr)
+                if (player.lastNearest == null || player.lastNearest.IsDead || !player.lastNearest.isActiveAndEnabled
+                 || (player.Player.Position - player.lastNearest.Position).sqrMagnitude > currentBotDistanceSqr)
                 {
                     player.lastNearest = __instance.Owner;
                     if (player.DebugInfo != null)
@@ -782,6 +784,7 @@ namespace ThatsLit
                     float cautionFactor = (caution / 9f - 0.5f) * (0.05f + 0.5f * rand4 * rand4); // -0.5(faster)~0.5(slower) squared curve distribution
                     seenSec += cautionFactor;
                     seenSec *= 1f + cautionFactor / 2f; // Factor in bot class
+                    if (seenSec < 0f) seenSec = 0f;
                 }
                 else if (hasFreshLitScore && ThatsLitPlugin.EnabledLighting.Value && Mathf.Abs(score) >= 0.05f) // Skip works
                 {
@@ -898,8 +901,9 @@ namespace ThatsLit
                     float occludedParts = 0f;
                     int occludedUpper = 0;
                     int partsWithLos = 0;
-                    if (allPartsVision != null)
-                    foreach (BodyPartType partType in __instance.AllActiveParts)
+                    var activeParts = __instance.AllActiveParts;
+                    if (allPartsVision != null && activeParts != null)
+                    foreach (BodyPartType partType in activeParts)
                     {
                         if (!allPartsVision.TryGetValue(partType, out var pv) || pv == null) continue;
                         if (pv.HasLineOfSight)
@@ -1162,20 +1166,20 @@ namespace ThatsLit
                 return;
 
             var thresholdParts = SeenCoefPatch._lastThresholdParts;
-            if (thresholdParts != null)
+            if (thresholdParts == null)
+                return;
+
+            bool belongsToTarget = false;
+            foreach (var kvp in thresholdParts)
             {
-                bool belongsToTarget = false;
-                foreach (var kvp in thresholdParts)
+                if (ReferenceEquals(kvp.Value, __instance))
                 {
-                    if (ReferenceEquals(kvp.Value, __instance))
-                    {
-                        belongsToTarget = true;
-                        break;
-                    }
+                    belongsToTarget = true;
+                    break;
                 }
-                if (!belongsToTarget)
-                    return;
             }
+            if (!belongsToTarget)
+                return;
 
             if (!(__instance.HasLineOfSight || onSence || onSenceGreen))
                 return;
