@@ -39,9 +39,15 @@ namespace ThatsLit.Sync
             }
 
             version = reader.GetByte();
+            if (version != CurrentVersion)
+            {
+                if (reader.AvailableBytes > 0)
+                    reader.SkipBytes(reader.AvailableBytes);
+                netId = 0;
+                return;
+            }
+
             netId = reader.GetInt();
-            // Always consume the full v1 payload (keeps the reader aligned if several packets share a datagram);
-            // packets with another version are rejected by validation afterwards.
             if (prone == null || prone.Length != BucketCount) prone = new ushort[BucketCount];
             if (regular == null || regular.Length != BucketCount) regular = new ushort[BucketCount];
             for (int i = 0; i < BucketCount; i++) prone[i] = reader.GetUShort();

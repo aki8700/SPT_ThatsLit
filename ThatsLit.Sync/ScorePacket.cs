@@ -33,7 +33,16 @@ namespace ThatsLit.Sync
             }
 
             byte ver = reader.GetByte();
-            if (ver >= 2)
+            if (ver != 1 && ver != CurrentVersion)
+            {
+                if (reader.AvailableBytes > 0)
+                    reader.SkipBytes(reader.AvailableBytes);
+                this = default;
+                version = ver;
+                return;
+            }
+
+            if (ver == CurrentVersion)
             {
                 if (reader.AvailableBytes < PayloadSize - 1)
                 {
