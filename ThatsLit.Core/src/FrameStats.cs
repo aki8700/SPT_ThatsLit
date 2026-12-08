@@ -1,4 +1,4 @@
-﻿namespace ThatsLit
+namespace ThatsLit
 {
     public struct FrameStats
     {
@@ -10,14 +10,14 @@
         public float score, ambienceScore, baseAmbienceScore;
         public float multiFrameLitScore;
 
-        public float RatioShinePixels => pxS / (float)pixels;
-        public float RatioHighPixels => pxH / (float)pixels;
-        public float RatioHighMidPixels => pxHM / (float)pixels;
-        public float RatioMidPixels => pxM / (float)pixels;
-        public float RatioMidLowPixels => pxML / (float)pixels;
-        public float RatioLowPixels => pxL / (float)pixels;
-        public float RatioDarkPixels => pxD / (float)pixels;
-        public float RatioLowAndDarkPixels => (pxL + pxD) / (float)pixels;
+        public float RatioShinePixels => pixels > 0 ? pxS / (float)pixels : 0f;
+        public float RatioHighPixels => pixels > 0 ? pxH / (float)pixels : 0f;
+        public float RatioHighMidPixels => pixels > 0 ? pxHM / (float)pixels : 0f;
+        public float RatioMidPixels => pixels > 0 ? pxM / (float)pixels : 0f;
+        public float RatioMidLowPixels => pixels > 0 ? pxML / (float)pixels : 0f;
+        public float RatioLowPixels => pixels > 0 ? pxL / (float)pixels : 0f;
+        public float RatioDarkPixels => pixels > 0 ? pxD / (float)pixels : 0f;
+        public float RatioLowAndDarkPixels => pixels > 0 ? (pxL + pxD) / (float)pixels : 0f;
         public int BrighterPixels => pxS + pxH + pxHM + pxM / 2;
         public float cloudiness;
 
