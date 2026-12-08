@@ -4,11 +4,8 @@ using ThatsLit.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using System.Collections;
 
 using BaseCellClass = GPUInstancer.GPUInstancerCell;
 using CellClass = GPUInstancer.GPUInstancerDetailCell;
@@ -24,14 +21,24 @@ namespace ThatsLit
 {
     public class ThatsLitGameworld : MonoBehaviour
     {
+        private const float ThrottlerPruneInterval = 60f;
+        private const float ThrottlerEntryTtl = 60f;
+        private const int ThrottlerPruneMinCount = 64;
+        private const int ThrottlerHardLimit = 512;
+        private float _nextThrottlerPruneTime;
+        private readonly List<string> _staleThrottlerKeys = new List<string>();
+
         private void Update()
         {
             if (!Singleton<GameWorld>.Instantiated) return;
+            PruneSingleIdThrottlersIfNeeded();
             if (!ThatsLitPlayer.CanLoad()) return;
-            for (int i = 0; i < GameWorld.AllAlivePlayersList.Count; i++)
+            var players = GameWorld?.AllAlivePlayersList;
+            if (players == null || AllThatsLitPlayers == null) return;
+            for (int i = 0; i < players.Count; i++)
             {
-                Player player = GameWorld.AllAlivePlayersList[i];
-                if (player.IsAI) continue;
+                Player player = players[i];
+                if (player == null || player.IsAI) continue;
                 if (!AllThatsLitPlayers.ContainsKey(player))
                 {
                     TrySetupPlayer(player);
@@ -39,18 +46,48 @@ namespace ThatsLit
             }
         }
 
+        private void PruneSingleIdThrottlersIfNeeded()
+        {
+            if (singleIdThrottlers == null || singleIdThrottlers.Count <= ThrottlerPruneMinCount)
+                return;
+
+            float now = Time.time;
+            if (now < _nextThrottlerPruneTime && singleIdThrottlers.Count <= ThrottlerHardLimit)
+                return;
+            _nextThrottlerPruneTime = now + ThrottlerPruneInterval;
+
+            _staleThrottlerKeys.Clear();
+            foreach (var kv in singleIdThrottlers)
+            {
+                var t = kv.Value;
+                float latest = t.lastAddedDangerPoint;
+                if (t.lastSideLook > latest) latest = t.lastSideLook;
+                if (t.lastForceLook > latest) latest = t.lastForceLook;
+                if (now - latest > ThrottlerEntryTtl)
+                    _staleThrottlerKeys.Add(kv.Key);
+            }
+            for (int i = 0; i < _staleThrottlerKeys.Count; i++)
+                singleIdThrottlers.Remove(_staleThrottlerKeys[i]);
+            _staleThrottlerKeys.Clear();
+
+            if (singleIdThrottlers.Count > ThrottlerHardLimit)
+                singleIdThrottlers.Clear();
+        }
+
         internal void TrySetupPlayer (Player player)
         {
+            if (player == null || AllThatsLitPlayers == null || AllThatsLitPlayers.ContainsKey(player)) return;
             if (!ThatsLitAPI.InvokeShouldSetupPlayer(player)) return;
-            var tlp = player.gameObject.AddComponent<ThatsLitPlayer>();
+            var tlp = player.gameObject.GetComponent<ThatsLitPlayer>();
+            if (tlp == null)
+                tlp = player.gameObject.AddComponent<ThatsLitPlayer>();
             AllThatsLitPlayers.Add(player, tlp);
             tlp.Player = player;
-            ThatsLitAPI.OnBeforePlayerSetup?.Invoke(player);
-            ThatsLitAPI.OnBeforePlayerSetupDirect?.Invoke(tlp);
+            ThatsLitAPI.InvokeBeforePlayerSetup(tlp);
             if (ThatsLitPlugin.DebugProxy.Value)
                 ThatsLitAPI.ToggleBrightnessProxyDirect(tlp, true);
             tlp.Setup(this);
-            if (player == GameWorld.MainPlayer) MainThatsLitPlayer = tlp;
+            if (player == GameWorld?.MainPlayer) MainThatsLitPlayer = tlp;
         }
         private void OnDestroy()
         {
@@ -76,7 +113,7 @@ namespace ThatsLit
             ScoreCalculator = null;
             activeRaidSettings = null;
             singleIdThrottlers?.Clear();
-            doubleIdThrottlers?.Clear();
+            _staleThrottlerKeys.Clear();
             _foliageSpatialGrid = null;
             _foliageGridAttempted = false;
             _foliageInstanceNames.Clear();
@@ -84,12 +121,15 @@ namespace ThatsLit
             detailPrototypeCache.Clear();
             lastTerrainCollider = null;
             lastColliderTerrain = null;
+            terrainProxies.Clear();
             terrainDetailManagers.Clear();
             terrainSpatialPartitions.Clear();
 
-            if (Singleton<ThatsLitGameworld>.Instance == this)
+            bool wasActive = Singleton<ThatsLitGameworld>.Instance == this;
+            if (wasActive)
                 Singleton<ThatsLitGameworld>.Instance = null;
-            ThatsLitAPI.OnGameWorldDestroyed?.Invoke();
+            if (wasActive)
+                ThatsLitAPI.InvokeGameWorldDestroyed();
         }
         public GameWorld GameWorld => Singleton<GameWorld>.Instance;
         public ThatsLitPlayer MainThatsLitPlayer { get; private set; }
@@ -100,12 +140,8 @@ namespace ThatsLit
         public string LocationId { get; private set; }
         public bool IsWinter { get; private set; }
         internal bool foliageUnavailable, terrainDetailsUnavailable;
-        internal Dictionary<(string, string), DoubleIdThrottler> doubleIdThrottlers;
         internal Dictionary<string, SingleIdThrottler> singleIdThrottlers;
 
-        internal struct DoubleIdThrottler
-        {
-        }
         internal struct SingleIdThrottler
         {
             internal float lastAddedDangerPoint;
@@ -116,7 +152,7 @@ namespace ThatsLit
         {
             foliageLayerMask = LayerMask.GetMask("Foliage", "Grass", "PlayerSpiritAura");
             singleIdThrottlers = new();
-            doubleIdThrottlers = new();
+            _nextThrottlerPruneTime = Time.time + ThrottlerPruneInterval;
 
             Singleton<ThatsLitGameworld>.Instance = this;
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -203,7 +239,7 @@ namespace ThatsLit
                 }
             }
 
-            ThatsLitAPI.OnGameWorldSetup?.Invoke(this);
+            ThatsLitAPI.InvokeGameWorldSetup(this);
         }
 
 
@@ -235,6 +271,7 @@ namespace ThatsLit
             // Additive map subscenes can remove static foliage colliders; invalidate so next query rebuilds.
             _foliageSpatialGrid = null;
             _foliageGridAttempted = false;
+            _foliageInstanceNames.Clear();
         }
 
         // Same pattern/replacement as the former per-call static Regex.Replace; RegexOptions.Compiled does not change matching semantics.
@@ -297,12 +334,7 @@ namespace ThatsLit
             if ((bodyPos - player.LastCheckedPos).sqrMagnitude < 0.0025f)
                 return;
 
-            player.FoliageScore = 0;
-            player.LastCheckedTime = Time.time;
-            player.LastCheckedPos = bodyPos;
-
-            Array.Clear(player.Foliage, 0, player.Foliage.Length);
-            Array.Clear(player.CastedFoliageColliders, 0, player.CastedFoliageColliders.Length);
+            player.Reset(Time.time, bodyPos);
 
             if (foliageUnavailable) return;
 
@@ -329,6 +361,7 @@ namespace ThatsLit
             for (int i = 0; i < castedCount; i++)
             {
                 Collider casted = player.CastedFoliageColliders[i];
+                if (casted == null) continue;
                 if (casted.gameObject.transform.root.gameObject.layer == 8) continue; // Somehow sometimes player spines are tagged PlayerSpiritAura, VB or vanilla?
                 if (casted is TerrainCollider) continue; // Somehow sometimes terrains can be casted
                 Vector3 bodyToFoliage = casted.transform.position - bodyPos;
@@ -480,7 +513,7 @@ namespace ThatsLit
         /// xOffset and yOffset decides the SW corner (min x, min y) of the 2x2
         static int[] Index2x2In5x5(int xOffset, int yOffset)
         {
-            if (xOffset > 3 || yOffset > 3) throw new Exception("[That's Lit] Terrain detail grid access out of Bound");
+            if (xOffset < 0 || xOffset > 3 || yOffset < 0 || yOffset > 3) throw new Exception("[That's Lit] Terrain detail grid access out of Bound");
             return new int[]
             {
                 5 * yOffset + xOffset,
@@ -519,10 +552,16 @@ namespace ThatsLit
                 return 5;
             if (verticalAxisAngle < -20f) // Looking down and ignore distance and direction
                 return dis >= 10 ? 5 : 15; // 15: scaled down mid 3x3
-            if (dis < 10f && verticalAxisAngle < -10f) // Very close and not looking down
+
+            bool isCloseSlightlyDown = dis < 10f && verticalAxisAngle < -10f;
+            var rawFlat = new Vector2(enemyDirection.x, enemyDirection.z);
+            if (rawFlat.sqrMagnitude < 1e-8f)
+                return isCloseSlightlyDown ? 15 : 5;
+
+            var dirFlat = rawFlat.normalized;
+            var angle = -Vector2.SignedAngle(Vector2.up, dirFlat);
+            if (isCloseSlightlyDown) // Very close and not looking down
             {
-                var dirFlat = new Vector2(enemyDirection.x, enemyDirection.z).normalized;
-                var angle = -Vector2.SignedAngle(Vector2.up, dirFlat);
                 if (angle >= -22.5f && angle <= 22.5f) return 10 + 8;
                 else if (angle >= 22.5f && angle <= 67.5f) return 10 + 9;
                 else if (angle >= 67.5f && angle <= 112.5f) return 10 + 6;
@@ -535,8 +574,6 @@ namespace ThatsLit
             }
             else
             {
-                var dirFlat = new Vector2(enemyDirection.x, enemyDirection.z).normalized;
-                var angle = -Vector2.SignedAngle(Vector2.up, dirFlat);
                 if (angle >= -22.5f && angle <= 22.5f) return 8;
                 else if (angle >= 22.5f && angle <= 67.5f) return 9;
                 else if (angle >= 67.5f && angle <= 112.5f) return 6;
@@ -684,22 +721,106 @@ namespace ThatsLit
 
         static readonly FieldInfo _spDataField = AccessTools.Field(typeof(GPUInstancerDetailManager), "spData");
         static readonly FieldInfo _initializingInstancesField = AccessTools.Field(typeof(GPUInstancerTerrainManager), "initalizingInstances");
+        static readonly AccessTools.FieldRef<GPUInstancerDetailManager, SpatialPartitionClass> _spDataRef = CreateFieldRef<GPUInstancerDetailManager, SpatialPartitionClass>("spData");
+        static readonly AccessTools.FieldRef<GPUInstancerTerrainManager, bool> _initializingInstancesRef = CreateFieldRef<GPUInstancerTerrainManager, bool>("initalizingInstances");
 
+        static AccessTools.FieldRef<TInstance, TField> CreateFieldRef<TInstance, TField>(string fieldName)
+        {
+            try
+            {
+                return AccessTools.FieldRefAccess<TInstance, TField>(fieldName);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        static bool IsInitializingInstances(GPUInstancerTerrainManager manager)
+        {
+            if (_initializingInstancesRef != null)
+                return _initializingInstancesRef(manager);
+            return _initializingInstancesField != null && (bool)_initializingInstancesField.GetValue(manager);
+        }
+
+        static SpatialPartitionClass GetSpatialPartitionData(GPUInstancerDetailManager manager)
+        {
+            if (_spDataRef != null)
+                return _spDataRef(manager);
+            return _spDataField?.GetValue(manager) as SpatialPartitionClass;
+        }
+
+        static readonly int DetailKindSlotCount = ComputeDetailKindSlotCount();
+
+        static int ComputeDetailKindSlotCount()
+        {
+            int max = 0;
+            foreach (DetailKind k in Enum.GetValues(typeof(DetailKind)))
+            {
+                int v = (int)k;
+                if (v > max) max = v;
+            }
+            return max + 1;
+        }
+
+        readonly struct DetailPrototypeCacheEntry
+        {
+            internal readonly string[] names;
+            internal readonly DetailKind[] kinds;
+            internal readonly Dictionary<string, int> nameToIndex;
+            internal readonly int[] kindToFirstIndex;
+
+            internal DetailPrototypeCacheEntry(string[] names, DetailKind[] kinds, Dictionary<string, int> nameToIndex, int[] kindToFirstIndex)
+            {
+                this.names = names;
+                this.kinds = kinds;
+                this.nameToIndex = nameToIndex;
+                this.kindToFirstIndex = kindToFirstIndex;
+            }
+        }
+
+        static readonly DetailPrototypeCacheEntry EmptyDetailPrototypes = new DetailPrototypeCacheEntry(
+            Array.Empty<string>(),
+            Array.Empty<DetailKind>(),
+            null,
+            Array.Empty<int>());
+
+        readonly Dictionary<Terrain, GPUInstancerTerrainProxy> terrainProxies = new Dictionary<Terrain, GPUInstancerTerrainProxy>();
         readonly Dictionary<Terrain, GPUInstancerDetailManager> terrainDetailManagers = new Dictionary<Terrain, GPUInstancerDetailManager>();
         readonly Dictionary<Terrain, SpatialPartitionClass> terrainSpatialPartitions = new Dictionary<Terrain, SpatialPartitionClass>();
         Collider lastTerrainCollider;
         Terrain lastColliderTerrain;
-        readonly Dictionary<GPUInstancerDetailManager, (string[] names, DetailKind[] kinds)> detailPrototypeCache = new Dictionary<GPUInstancerDetailManager, (string[] names, DetailKind[] kinds)>();
-        (string[] names, DetailKind[] kinds) GetDetailPrototypes(GPUInstancerDetailManager manager)
+        readonly Dictionary<GPUInstancerDetailManager, DetailPrototypeCacheEntry> detailPrototypeCache = new Dictionary<GPUInstancerDetailManager, DetailPrototypeCacheEntry>();
+
+        DetailPrototypeCacheEntry GetDetailPrototypes(GPUInstancerDetailManager manager)
         {
-            if (!detailPrototypeCache.TryGetValue(manager, out var cached) || cached.names.Length != manager.prototypeList.Count)
+            if (manager?.prototypeList == null)
+                return EmptyDetailPrototypes;
+
+            int count = manager.prototypeList.Count;
+            if (!detailPrototypeCache.TryGetValue(manager, out var cached) || cached.names.Length != count)
             {
-                cached = (new string[manager.prototypeList.Count], new DetailKind[manager.prototypeList.Count]);
-                for (int i = 0; i < cached.names.Length; i++)
+                var names = new string[count];
+                var kinds = new DetailKind[count];
+                var nameToIndex = new Dictionary<string, int>(count, StringComparer.Ordinal);
+                var kindToFirstIndex = new int[DetailKindSlotCount];
+                for (int k = 0; k < kindToFirstIndex.Length; k++)
+                    kindToFirstIndex[k] = -1;
+
+                for (int i = 0; i < count; i++)
                 {
-                    cached.names[i] = manager.prototypeList[i] != null ? manager.prototypeList[i].name : null;
-                    cached.kinds[i] = Utility.ClassifyDetailName(cached.names[i]);
+                    string name = manager.prototypeList[i] != null ? manager.prototypeList[i].name : null;
+                    DetailKind kind = Utility.ClassifyDetailName(name);
+                    names[i] = name;
+                    kinds[i] = kind;
+                    if (!string.IsNullOrEmpty(name) && !nameToIndex.ContainsKey(name))
+                        nameToIndex[name] = i;
+                    int kindSlot = (int)kind;
+                    if ((uint)kindSlot < (uint)kindToFirstIndex.Length && kindToFirstIndex[kindSlot] < 0)
+                        kindToFirstIndex[kindSlot] = i;
                 }
+
+                cached = new DetailPrototypeCacheEntry(names, kinds, nameToIndex, kindToFirstIndex);
                 detailPrototypeCache[manager] = cached;
             }
             return cached;
@@ -738,8 +859,17 @@ namespace ThatsLit
             if (!terrain || terrain.terrainData == null || terrain.terrainData.size.x <= 0f || terrain.terrainData.size.z <= 0f)
                 return false;
 
+            if (!terrainProxies.TryGetValue(terrain, out var proxy) || !proxy)
+            {
+                proxy = terrain.GetComponent<GPUInstancerTerrainProxy>();
+                if (proxy)
+                    terrainProxies[terrain] = proxy;
+                else
+                    terrainProxies.Remove(terrain);
+            }
+
             bool hadCachedManager = terrainDetailManagers.TryGetValue(terrain, out var cachedManager);
-            var currentManager = terrain.GetComponent<GPUInstancerTerrainProxy>()?.detailManager;
+            var currentManager = proxy ? proxy.detailManager : null;
             if (!currentManager)
             {
                 if (hadCachedManager && !ReferenceEquals(cachedManager, null))
@@ -758,7 +888,7 @@ namespace ThatsLit
             }
             manager = currentManager;
 
-            if ((_initializingInstancesField != null && (bool)_initializingInstancesField.GetValue(manager)) || !manager.enabled || !manager.isInitialized)
+            if (IsInitializingInstances(manager) || !manager.enabled || !manager.isInitialized)
             {
                 terrainSpatialPartitions.Remove(terrain);
                 detailPrototypeCache.Remove(manager);
@@ -768,13 +898,7 @@ namespace ThatsLit
 
             if (!terrainSpatialPartitions.TryGetValue(terrain, out spData) || spData == null)
             {
-                if (_initializingInstancesField != null && (bool)_initializingInstancesField.GetValue(manager))
-                {
-                    isInitializing = true;
-                    return false;
-                }
-
-                spData = _spDataField?.GetValue(manager) as SpatialPartitionClass;
+                spData = GetSpatialPartitionData(manager);
                 if (spData == null || spData.cellRowAndCollumnCountPerTerrain <= 0)
                 {
                     terrainSpatialPartitions.Remove(terrain);
@@ -865,27 +989,17 @@ namespace ThatsLit
 
             var neighborPrototypes = GetDetailPrototypes(neighborMgr);
             int neighborLayer = -1;
-            if (!string.IsNullOrEmpty(prototypeName))
+            if (!string.IsNullOrEmpty(prototypeName)
+                && neighborPrototypes.nameToIndex != null
+                && neighborPrototypes.nameToIndex.TryGetValue(prototypeName, out int matchedByName))
             {
-                for (int i = 0; i < neighborPrototypes.names.Length; i++)
-                {
-                    if (string.Equals(neighborPrototypes.names[i], prototypeName, StringComparison.Ordinal))
-                    {
-                        neighborLayer = i;
-                        break;
-                    }
-                }
+                neighborLayer = matchedByName;
             }
-            if (neighborLayer < 0 && prototypeKind != DetailKind.Unknown)
+            else if (prototypeKind != DetailKind.Unknown)
             {
-                for (int i = 0; i < neighborPrototypes.kinds.Length; i++)
-                {
-                    if (neighborPrototypes.kinds[i] == prototypeKind)
-                    {
-                        neighborLayer = i;
-                        break;
-                    }
-                }
+                int kindSlot = (int)prototypeKind;
+                if ((uint)kindSlot < (uint)neighborPrototypes.kindToFirstIndex.Length)
+                    neighborLayer = neighborPrototypes.kindToFirstIndex[kindSlot];
             }
             if (neighborLayer < 0 || (uint)neighborLayer >= (uint)protoList.Count)
                 return 0;
@@ -977,11 +1091,16 @@ namespace ThatsLit
 
             if (player.Details5x5 == null) // Initialize
             {
-                foreach (var mgr in GPUInstancerDetailManager.activeManagerList)
+                var activeManagers = GPUInstancerDetailManager.activeManagerList;
+                if (activeManagers != null)
                 {
-                    if (mgr?.prototypeList != null && MaxDetailTypes < mgr.prototypeList.Count)
+                    for (int m = 0; m < activeManagers.Count; m++)
                     {
-                        MaxDetailTypes = mgr.prototypeList.Count + 2;
+                        var mgr = activeManagers[m];
+                        if (mgr?.prototypeList != null && MaxDetailTypes < mgr.prototypeList.Count)
+                        {
+                            MaxDetailTypes = mgr.prototypeList.Count + 2;
+                        }
                     }
                 }
                 player.Details5x5 = new CastedDetailInfo[MaxDetailTypes * 5 * 5];
@@ -1017,7 +1136,9 @@ namespace ThatsLit
                 // Object.name allocates a new managed string per call: fetch it once per prototype instead of once per cell.
                 string prototypeName = prototypes.names[d];
                 DetailKind prototypeKind = prototypes.kinds[d];
-                Vector2Int resolutionPos = new Vector2Int((int)(currentLocationOnTerrainmap.x * resolution), (int)(currentLocationOnTerrainmap.y * resolution));
+                Vector2Int resolutionPos = new Vector2Int(
+                    Mathf.Clamp((int)(currentLocationOnTerrainmap.x * resolution), 0, resolution - 1),
+                    Mathf.Clamp((int)(currentLocationOnTerrainmap.y * resolution), 0, resolution - 1));
                 // EFT.UI.ConsoleScreen.Log($"JOB: Calculating score for detail#{d} at detail pos ({resolutionPos.x},{resolutionPos.y})" );
                 for (int x = 0; x < 5; x++)
                     for (int y = 0; y < 5; y++)
