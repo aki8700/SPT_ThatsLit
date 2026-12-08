@@ -1,10 +1,11 @@
-﻿using SPT.Reflection.Patching;
-using HarmonyLib;
+using System;
+using System.Collections.Generic;
 using System.Reflection;
-using UnityEngine;
 using Comfort.Common;
 using EFT;
-using System.Collections.Generic;
+using HarmonyLib;
+using SPT.Reflection.Patching;
+using UnityEngine;
 
 namespace ThatsLit.Patches.Vision
 {
@@ -13,10 +14,31 @@ namespace ThatsLit.Patches.Vision
         private static readonly AccessTools.FieldRef<BotAimingData, int> _nextShotMissCountRef
             = AccessTools.FieldRefAccess<BotAimingData, int>("_nextShotMissCount");
 
+        internal static readonly AccessTools.FieldRef<BotAimingData, float> NextAimingDelayRef
+            = CreateNextAimingDelayRef();
+
         private static readonly AccessTools.FieldRef<EnemyInfo, EnemyVision> _enemyVisionRef
             = AccessTools.FieldRefAccess<EnemyInfo, EnemyVision>("_enemyVision");
         private static readonly AccessTools.FieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>> _allPartsVisionRef
             = AccessTools.FieldRefAccess<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>>("_allPartsVision");
+
+        private static AccessTools.FieldRef<BotAimingData, float> CreateNextAimingDelayRef()
+        {
+            try
+            {
+                if (AccessTools.Field(typeof(BotAimingData), "_nextAimingDelay") == null)
+                {
+                    ThatsLit.Logger.LogWarning("[That's Lit] BotAimingData._nextAimingDelay field not found; aiming delay preservation and SAIN reset hook disabled.");
+                    return null;
+                }
+                return AccessTools.FieldRefAccess<BotAimingData, float>("_nextAimingDelay");
+            }
+            catch (Exception ex)
+            {
+                ThatsLit.Logger.LogWarning($"[That's Lit] Failed to bind BotAimingData._nextAimingDelay: {ex.Message}");
+                return null;
+            }
+        }
 
         /// <summary>
         /// When SetVisible(true) is cancelled from inside EnemyInfo.CheckLookEnemy, the caller still reads _enemyVision afterwards:
@@ -48,13 +70,20 @@ namespace ThatsLit.Patches.Vision
 
         private static void EnsureNextShotMissAtLeast(IBotAiming aim, int minMiss)
         {
+            if (aim == null || minMiss <= 0)
+                return;
             if (aim is BotAimingData bad && _nextShotMissCountRef(bad) >= minMiss)
                 return;
             aim.NextShotMiss(minMiss);
         }
-        static EncounteringPatch()
+
+        private static void EnsureNextAimingDelayAtLeast(IBotAiming aim, float minDelay)
         {
-            new SainAimingDelayResetPatch().Enable();
+            if (aim == null || minDelay <= 0f)
+                return;
+            if (aim is BotAimingData bad && NextAimingDelayRef != null && NextAimingDelayRef(bad) >= minDelay)
+                return;
+            aim.SetNextAimingDelay(minDelay);
         }
 
         protected override MethodBase GetTargetMethod()
@@ -78,185 +107,226 @@ namespace ThatsLit.Patches.Vision
 
             if (!value)
                 return true; // SKIP. Only works when the player is set to be visible to the bot.
-            if (__instance.IsVisible)
-                return true; // SKIP. Only works when the bot hasn't see the player. IsVisible means the player is already seen.
             if (!ThatsLitPlugin.EnabledMod.Value || !ThatsLitPlugin.EnabledEncountering.Value)
                 return true;
-            if (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(__instance.Owner?.Profile?.Info?.Settings?.Role))
+            if (__instance == null
+             || __instance.Person == null
+             || __instance.Owner == null
+             || __instance.Owner.IsDead
+             || __instance.Person.HealthController?.IsAlive != true)
                 return true;
-            if (__instance.Owner == null)
+            if (__instance.IsVisible)
+                return true; // SKIP. Only works when the bot hasn't seen the player. IsVisible means the player is already seen.
+
+            var role = __instance.Owner.Profile?.Info?.Settings?.Role;
+            if (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(role))
                 return true;
-    
+
+            BotImpactType botImpactType = Utility.GetBotImpactType(role ?? WildSpawnType.assault);
+            if (botImpactType == BotImpactType.BOSS && !ThatsLitPlugin.IncludeBosses.Value)
+                return true;
+
+            var gameworld = Singleton<ThatsLitGameworld>.Instance;
             ThatsLitPlayer player = null;
-            Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(__instance.Person, out player);
+            gameworld?.AllThatsLitPlayers?.TryGetValue(__instance.Person, out player);
             if (player == null)
                 return true;
 
             ThatsLitPlugin.swEncountering.MaybeResume();
-
-            Vector3 botPos = __instance.Owner.Position;
-            Vector3 botLookDir = __instance.Owner.GetPlayer.LookDirection;
-            var botHead = __instance.Owner.MainParts[BodyPartType.head];
-            Vector3 botEyeToPlayerBody = __instance.Person.MainParts[BodyPartType.body].Position - botHead.Position;
-            Vector3 botEyeToLastSeenPos = __instance.EnemyLastPositionReal - botHead.Position;
-            float distance = botEyeToPlayerBody.magnitude;
-            var visionDeviation = Vector3.Angle(botLookDir, botEyeToPlayerBody);
-            var visionDeviationToLast = Vector3.Angle(botEyeToPlayerBody, botEyeToLastSeenPos);
-            if (!__instance.HaveSeen)
-                visionDeviationToLast = 180f;
-
-            float srand = UnityEngine.Random.Range(-1f, 1f);
-            float srand2 = UnityEngine.Random.Range(-1f, 1f);
-            float rand3 = UnityEngine.Random.Range(0, 1f); // Don't go underground
-            float rand4 = UnityEngine.Random.Range(0, 1f);
-
-            float sinceLastSeen = Time.time - __instance.PersonalSeenTime;
-            float knownPosDelta = (__instance.Person.Position - __instance.EnemyLastPosition).magnitude;
-
-            float GetSurpriseChanceInFront ()
+            try
             {
-                // Handle situations where the player is shooting from afar
-                // Prevent bots constantly get vague hints even if its facing the shooting player
-                
-                float cutoff = 0;
-                if (player.lastShotVector != Vector3.zero && Time.time - player.lastShotTime < 0.5f)
-                {
-                    float shotAngleDelta = Vector3.Angle(-botEyeToPlayerBody, player.lastShotVector);
-                    if (player.DebugInfo != null)
-                        player.DebugInfo.lastEncounterShotAngleDelta = shotAngleDelta;
-                    
-                    cutoff = Mathf.InverseLerp(0.5f, 0f, Time.time - player.lastShotTime);
-                    cutoff *= Mathf.InverseLerp(15f, 0f, shotAngleDelta);
-                    if (player.DebugInfo != null) player.DebugInfo.lastEncounteringShotCutoff = cutoff;
-                }
-                 // Assuming surprise attack by the player, even not facing away
-                return (0.5f * Mathf.InverseLerp(30f + 15f * rand3, 100f, sinceLastSeen) + 0.5f * Mathf.InverseLerp(0, 60f, visionDeviationToLast))
-                     * Mathf.InverseLerp(10, 110f, distance)
-                     * Mathf.InverseLerp(0f, 15f, visionDeviation)
-                     * (1f - cutoff * (0.5f + 0.5f * rand4));
-            }
+                var botPlayer = __instance.Owner.GetPlayer;
+                if (botPlayer == null)
+                    return true;
 
-            // Vague hint instead, if the bot is facing away
-            BotImpactType botImpactType = Utility.GetBotImpactType(__instance.Owner?.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault);
-            if (botImpactType != BotImpactType.BOSS)
-            {
-                float vagueHintAngleFactor = Mathf.InverseLerp(0f, 3.5f, distance) * Mathf.InverseLerp(70f, 100f, visionDeviation); // When facing away, replace with vague hint
-                vagueHintAngleFactor *= 1f + Mathf.InverseLerp(10f, 25f, botEyeToPlayerBody.y);
-                if ((rand3 < vagueHintAngleFactor)
-                 || rand3 < GetSurpriseChanceInFront())
+                var ownerMainParts = __instance.Owner.MainParts;
+                var personMainParts = __instance.Person.MainParts;
+                if (ownerMainParts == null
+                 || !ownerMainParts.TryGetValue(BodyPartType.head, out var botHead)
+                 || botHead == null
+                 || personMainParts == null
+                 || !personMainParts.TryGetValue(BodyPartType.body, out var playerBody)
+                 || playerBody == null)
+                    return true;
+
+                Vector3 botLookDir = botPlayer.LookDirection;
+                Vector3 botEyeToPlayerBody = playerBody.Position - botHead.Position;
+                Vector3 botEyeToLastSeenPos = __instance.EnemyLastPositionReal - botHead.Position;
+                float distance = botEyeToPlayerBody.magnitude;
+                var visionDeviation = Vector3.Angle(botLookDir, botEyeToPlayerBody);
+                var visionDeviationToLast = Vector3.Angle(botEyeToPlayerBody, botEyeToLastSeenPos);
+                if (!__instance.HaveSeen)
+                    visionDeviationToLast = 180f;
+
+                float sinceLastSeen = Time.time - __instance.PersonalSeenTime;
+                float knownPosDelta = (__instance.Person.Position - __instance.EnemyLastPosition).magnitude;
+
+                float GetSurpriseChanceInFront()
                 {
-                    if (player.DebugInfo != null)
-                        player.DebugInfo.vagueHint++;
-                    var vagueSource = UnityEngine.Random.insideUnitSphere * 50f * Mathf.InverseLerp(3.5f, 100f, distance); //  ~50m deviation
-                    if (vagueSource.y < 0)
-                        vagueSource.y = 0;
-                    vagueSource += __instance.Person.MainParts[BodyPartType.body].Position;
-                    if (__instance.Owner?.Memory != null
-                     && __instance.Owner?.Covers != null)
+                    // Handle situations where the player is shooting from afar
+                    // Prevent bots constantly getting vague hints even if facing the shooting player
+                    float cutoff = 0f;
+                    if (player.lastShotVector != Vector3.zero && Time.time - player.lastShotTime < 0.5f)
                     {
-                        ThatsLitGameworld.SingleIdThrottler throttler;
-                        Singleton<ThatsLitGameworld>.Instance.singleIdThrottlers.TryGetValue(__instance.Owner.ProfileId, out throttler);
-                        if (Time.time - throttler.lastAddedDangerPoint > 1f)
-                        {
+                        float shotAngleDelta = Vector3.Angle(-botEyeToPlayerBody, player.lastShotVector);
+                        if (player.DebugInfo != null)
+                            player.DebugInfo.lastEncounterShotAngleDelta = shotAngleDelta;
 
-                            if (player.DebugInfo != null)
-                                player.DebugInfo.signalDanger++;
-                            __instance.Owner?.DangerPointsData?.AddPointOfDanger(new PlaceForCheck(vagueSource, PlaceForCheckType.simple), true);
-                            throttler.lastAddedDangerPoint = Time.time;
-                            Singleton<ThatsLitGameworld>.Instance.singleIdThrottlers[__instance.Owner.ProfileId] = throttler;
+                        cutoff = Mathf.InverseLerp(0.5f, 0f, Time.time - player.lastShotTime);
+                        cutoff *= Mathf.InverseLerp(15f, 0f, shotAngleDelta);
+                        if (player.DebugInfo != null)
+                            player.DebugInfo.lastEncounteringShotCutoff = cutoff;
+                    }
+
+                    float surpriseTimeRand = UnityEngine.Random.Range(0f, 1f);
+                    float surpriseCutoffRand = UnityEngine.Random.Range(0f, 1f);
+                    // Assuming surprise attack by the player, even not facing away
+                    return (0.5f * Mathf.InverseLerp(30f + 15f * surpriseTimeRand, 100f, sinceLastSeen) + 0.5f * Mathf.InverseLerp(0f, 60f, visionDeviationToLast))
+                         * Mathf.InverseLerp(10f, 110f, distance)
+                         * Mathf.InverseLerp(0f, 15f, visionDeviation)
+                         * (1f - cutoff * (0.5f + 0.5f * surpriseCutoffRand));
+                }
+
+                // Vague hint instead, if the bot is facing away
+                if (botImpactType != BotImpactType.BOSS)
+                {
+                    float vagueHintAngleFactor = Mathf.InverseLerp(0f, 3.5f, distance) * Mathf.InverseLerp(70f, 100f, visionDeviation); // When facing away, replace with vague hint
+                    vagueHintAngleFactor *= 1f + Mathf.InverseLerp(10f, 25f, botEyeToPlayerBody.y);
+                    if (UnityEngine.Random.Range(0f, 1f) < vagueHintAngleFactor
+                     || UnityEngine.Random.Range(0f, 1f) < GetSurpriseChanceInFront())
+                    {
+                        if (player.DebugInfo != null)
+                            player.DebugInfo.vagueHint++;
+                        var vagueSource = UnityEngine.Random.insideUnitSphere * Mathf.Lerp(2f, 50f, Mathf.InverseLerp(0f, 100f, distance)); // 2m~50m deviation
+                        if (vagueSource.y < 0f)
+                            vagueSource.y = 0f; // Don't go underground
+                        vagueSource += playerBody.Position;
+
+                        string profileId = __instance.Owner.ProfileId;
+                        if (__instance.Owner.Memory != null
+                         && __instance.Owner.Covers != null
+                         && gameworld?.singleIdThrottlers != null
+                         && !string.IsNullOrEmpty(profileId))
+                        {
+                            gameworld.singleIdThrottlers.TryGetValue(profileId, out var throttler);
+                            if (Time.time - throttler.lastAddedDangerPoint > 1f)
+                            {
+                                if (player.DebugInfo != null)
+                                    player.DebugInfo.signalDanger++;
+                                __instance.Owner.DangerPointsData?.AddPointOfDanger(new PlaceForCheck(vagueSource, PlaceForCheckType.simple), true);
+                                throttler.lastAddedDangerPoint = Time.time;
+                                gameworld.singleIdThrottlers[profileId] = throttler;
+                            }
+                        }
+
+                        if (__instance.Owner.BotsGroup?.CoverPointMaster != null
+                         && __instance.Owner.Memory?.BotCurrentCoverInfo != null)
+                        {
+                            __instance.Owner.Memory.Spotted(false, vagueSource);
+                            SuppressCancelledVision(__instance);
+                            return false; // Cancel visibility (SetVisible does not only get called for direct vision... ex: for group members)
+                        }
+                        else if (player.DebugInfo != null)
+                        {
+                            player.DebugInfo.vagueHintCancel++;
                         }
                     }
-
-                    if (__instance.Owner?.BotsGroup?.CoverPointMaster != null
-                     && __instance.Owner?.Memory?.BotCurrentCoverInfo != null)
-                    {
-                        __instance?.Owner?.Memory?.Spotted(false, vagueSource);
-                        SuppressCancelledVision(__instance);
-                        ThatsLitPlugin.swEncountering.Stop();
-                        return false; // Cancel visibllity (SetVisible does not only get called for direct vision... ex: for group members )
-                    }
-                    else
-                        if (player.DebugInfo != null)
-                            player.DebugInfo.vagueHintCancel++;
                 }
-            }
 
-            if (player.DebugInfo != null)
-                player.DebugInfo.encounter++;
+                if (player.DebugInfo != null)
+                    player.DebugInfo.encounter++;
 
-            float delayAimChance = 0.5f * Mathf.InverseLerp(0, 9f + srand2 * 5f, sinceLastSeen) + 0.5f * Mathf.InverseLerp(0, 5f, knownPosDelta);
-            if (__instance.Owner?.Memory?.GoalEnemy?.Person == player.Player as IPlayer)
-                delayAimChance *= 0.65f;
-            if (rand4 - 0.2f * Mathf.InverseLerp(0, 5, player.Player.Velocity.magnitude) < delayAimChance) // Busting into sight / out of cover
-            {
-                __state = new State()
+                float delayThresholdJitter = UnityEngine.Random.Range(-1f, 1f);
+                float delayAimChance = 0.5f * Mathf.InverseLerp(0f, 9f + delayThresholdJitter * 5f, sinceLastSeen)
+                                     + 0.5f * Mathf.InverseLerp(0f, 5f, knownPosDelta);
+                if (__instance.Owner.Memory?.GoalEnemy?.Person == player.Player as IPlayer)
+                    delayAimChance *= 0.65f;
+
+                float playerVelocityMag = player.Player != null ? player.Player.Velocity.magnitude : 0f;
+                float delayAimRoll = UnityEngine.Random.Range(0f, 1f);
+                if (delayAimRoll - 0.2f * Mathf.InverseLerp(0f, 5f, playerVelocityMag) < delayAimChance) // Busting into sight / out of cover
                 {
-                    triggered = true,
-                    unexpected = __instance.Owner?.Memory.GoalEnemy != __instance && sinceLastSeen > rand3 * 10f, // Bots can start search without visual so last seen time solely alone is unreliable
-                    botSprinting = __instance.Owner?.Mover?.Sprinting ?? false,
-                    visionDeviation = visionDeviation
-                };
+                    float unexpectedRoll = UnityEngine.Random.Range(0f, 1f);
+                    __state = new State()
+                    {
+                        triggered = true,
+                        unexpected = __instance.Owner.Memory?.GoalEnemy != __instance && sinceLastSeen > unexpectedRoll * 10f, // Bots can start search without visual so last seen time solely alone is unreliable
+                        botSprinting = __instance.Owner.Mover?.Sprinting ?? false,
+                        visionDeviation = visionDeviation
+                    };
+                }
+
+                return true;
             }
-
-            ThatsLitPlugin.swEncountering.Stop();
-
-            return true;
+            finally
+            {
+                ThatsLitPlugin.swEncountering.Stop();
+            }
         }
-        // CalcGoalForBot could change the goalEnemy to the palyer in SetVisible()
+
+        // CalcGoalForBot could change the goalEnemy to the player in SetVisible()
         [PatchPostfix]
         [HarmonyAfter("me.sol.sain")]
         public static void PatchPostfix(EnemyInfo __instance, State __state)
         {
             if (!ThatsLitPlugin.EnabledMod.Value || !ThatsLitPlugin.EnabledEncountering.Value)
                 return;
-            if (!__state.triggered || __instance.Owner?.Memory?.GoalEnemy != __instance)
+            if (!__state.triggered || __instance?.Owner == null || __instance.Owner.IsDead || __instance.Owner.Memory?.GoalEnemy != __instance)
                 return; // Not triggering the patch OR the bot is engaging others
 
-            var aim = __instance.Owner?.AimingManager?.CurrentAiming;
+            var aim = __instance.Owner.AimingManager?.CurrentAiming;
             if (aim == null)
                 return;
 
             ThatsLitPlugin.swEncountering.MaybeResume();
-
-            var caution = __instance.Owner.Id % 10;
-            BotImpactType botImpactType = Utility.GetBotImpactType(__instance.Owner?.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault);
-            float rand = UnityEngine.Random.Range(0f, 1f);
-            rand *= rand;
-            float rand2 = UnityEngine.Random.Range(0f, 1f);
-            rand2 *= rand2;
-            if (__state.botSprinting)
+            try
             {
-                // Force a ~0.45s delay
-                aim.SetNextAimingDelay(
-                    (caution * 0.01f + rand * (0.25f + caution * 0.01f))
-                    * (__state.unexpected? 1f : 0.5f)
-                    * (caution * 0.01f + Mathf.InverseLerp(0, 25, __state.visionDeviation))
-                    * (botImpactType == BotImpactType.BOSS? 0.25f : botImpactType == BotImpactType.FOLLOWER? 0.5f : 1f));
+                var caution = __instance.Owner.Id % 10;
+                BotImpactType botImpactType = Utility.GetBotImpactType(__instance.Owner.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault);
+                float rand = UnityEngine.Random.Range(0f, 1f);
+                rand *= rand;
+                float rand2 = UnityEngine.Random.Range(0f, 1f);
+                rand2 *= rand2;
+                if (__state.botSprinting)
+                {
+                    // Force a ~0.45s delay
+                    EnsureNextAimingDelayAtLeast(
+                        aim,
+                        (caution * 0.01f + rand * (0.25f + caution * 0.01f))
+                        * (__state.unexpected ? 1f : 0.5f)
+                        * (caution * 0.01f + Mathf.InverseLerp(0f, 25f, __state.visionDeviation))
+                        * (botImpactType == BotImpactType.BOSS ? 0.25f : botImpactType == BotImpactType.FOLLOWER ? 0.5f : 1f));
 
-                // ~30% chance to force a miss
-                if (rand2 < 0.225f  * (__state.unexpected? 1f : 0.5f) * Mathf.InverseLerp(0, 30, __state.visionDeviation) + 0.2f * Mathf.InverseLerp(0, 5, __instance.Person?.Velocity.magnitude ?? 0))
-                    EnsureNextShotMissAtLeast(aim, 1);
+                    // ~30% chance to force a miss
+                    if (rand2 < 0.225f * (__state.unexpected ? 1f : 0.5f) * Mathf.InverseLerp(0f, 30f, __state.visionDeviation) + 0.2f * Mathf.InverseLerp(0f, 5f, __instance.Person?.Velocity.magnitude ?? 0f))
+                        EnsureNextShotMissAtLeast(aim, 1);
+                }
+                else if (__state.unexpected)
+                {
+                    // Force a ~0.15s delay
+                    EnsureNextAimingDelayAtLeast(
+                        aim,
+                        rand * (0.18f + caution * 0.01f)
+                        * Mathf.InverseLerp(0f, 25f, __state.visionDeviation)
+                        * (botImpactType == BotImpactType.BOSS ? 0.25f : botImpactType == BotImpactType.FOLLOWER ? 0.5f : 1f));
+
+                    // ~40% chance to force a miss
+                    if (rand2 < 0.225f * Mathf.InverseLerp(0f, 40f, __state.visionDeviation) + 0.2f * Mathf.InverseLerp(0f, 5f, __instance.Person?.Velocity.magnitude ?? 0f))
+                        EnsureNextShotMissAtLeast(aim, 1);
+                }
             }
-            else if (__state.unexpected)
+            finally
             {
-                // Force a ~0.15s delay
-                aim.SetNextAimingDelay(
-                    rand * (0.18f + caution * 0.01f)
-                    * Mathf.InverseLerp(0, 25f, __state.visionDeviation)
-                    * (botImpactType == BotImpactType.BOSS? 0.25f : botImpactType == BotImpactType.FOLLOWER? 0.5f : 1f));
-
-                // ~40% chance to force a miss
-                if (rand2 < 0.225f * Mathf.InverseLerp(0, 40f, __state.visionDeviation) + 0.2f * Mathf.InverseLerp(0, 5, __instance.Person?.Velocity.magnitude ?? 0))
-                    EnsureNextShotMissAtLeast(aim, 1);
+                ThatsLitPlugin.swEncountering.Stop();
             }
-
-            ThatsLitPlugin.swEncountering.Stop();
         }
     }
 
-
     internal class SainAimingDelayResetPatch : ModulePatch
     {
+        private static readonly AccessTools.FieldRef<BotAimingData, float> _nextAimingDelayRef
+            = EncounteringPatch.NextAimingDelayRef;
+
         protected override MethodBase GetTargetMethod()
         {
             return AccessTools.Method(typeof(BotAimingData), "CalcTimeShoot");
@@ -265,8 +335,12 @@ namespace ThatsLit.Patches.Vision
         [PatchPostfix]
         public static void PatchPostfix(BotAimingData __instance)
         {
-            if (ThatsLitPlugin.SAINLoaded && __instance != null)
-                AccessTools.Field(typeof(BotAimingData), "_nextAimingDelay")?.SetValue(__instance, 0f);
+            if (!ThatsLitPlugin.EnabledMod.Value || !ThatsLitPlugin.EnabledEncountering.Value)
+                return;
+            if (!ThatsLitPlugin.SAINLoaded || __instance == null || _nextAimingDelayRef == null)
+                return;
+
+            _nextAimingDelayRef(__instance) = 0f;
         }
     }
 }

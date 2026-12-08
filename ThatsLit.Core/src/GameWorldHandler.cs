@@ -10,13 +10,16 @@ namespace ThatsLit
         public static void Update()
         {
             var gameWorld = Singleton<GameWorld>.Instance;
-            if (gameWorld == null && ThatsLitGameWorld != null)
+            if (gameWorld == null)
             {
-                Object.Destroy(ThatsLitGameWorld);
+                if (ThatsLitGameWorld != null)
+                    Object.Destroy(ThatsLitGameWorld);
                 ThatsLitGameWorld = null;
             }
-            else if (gameWorld != null && ThatsLitGameWorld == null)
+            else if (ThatsLitGameWorld == null || ThatsLitGameWorld.gameObject != gameWorld.gameObject)
             {
+                if (ThatsLitGameWorld != null)
+                    Object.Destroy(ThatsLitGameWorld);
                 ThatsLitGameWorld = gameWorld.GetOrAddComponent<ThatsLitGameworld>();
             }
         }
@@ -24,4 +27,3 @@ namespace ThatsLit
         public static ThatsLitGameworld ThatsLitGameWorld { get; private set; }
     }
 }
-
