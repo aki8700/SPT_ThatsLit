@@ -7,6 +7,11 @@ namespace ThatsLit
 {
     public static class ThatsLitAPI
     {
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
         public static bool IsBrightnessProxyDirect (ThatsLitPlayer player)
         {
             return player?.PlayerLitScoreProfile?.IsProxy ?? false;
@@ -21,9 +26,14 @@ namespace ThatsLit
         public static void ToggleBrightnessProxyDirect (ThatsLitPlayer player, bool toggle)
         {
             if (player == null) return;
+            if (!toggle && player.PlayerLitScoreProfile == null)
+            {
+                player.ToggleBrightnessProxy(false);
+                return;
+            }
             if (player.PlayerLitScoreProfile == null)
                 player.PlayerLitScoreProfile = new PlayerLitScoreProfile(player);
-            if (player.PlayerLitScoreProfile.IsProxy == toggle)
+            if (player.PlayerLitScoreProfile.IsProxy == toggle && player.IsBrightnessProxyRequested == toggle)
                 return;
             player.ToggleBrightnessProxy(toggle);
         }
@@ -35,27 +45,56 @@ namespace ThatsLit
 
             ToggleBrightnessProxyDirect(tlp, toggle);
         }
+
+        public static void ResetProxyBrightnessScoreDirect (ThatsLitPlayer player)
+        {
+            var profile = player?.PlayerLitScoreProfile;
+            if (profile?.IsProxy != true) return;
+            profile.HasScore = false;
+            profile.hasAnyPixelSample = false;
+            profile.lastProxyUpdateTime = float.NegativeInfinity;
+            profile.frame0 = default;
+            profile.litScoreFactor = 0f;
+        }
+
+        public static void ResetProxyBrightnessScore (Player player)
+        {
+            if (player == null || Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(player, out ThatsLitPlayer tlp) != true)
+                return;
+
+            ResetProxyBrightnessScoreDirect(tlp);
+        }
         public static Action<ThatsLitPlayer> OnBeforePlayerSetupDirect;
         public static void TrySetProxyBrightnessScoreDirect(ThatsLitPlayer player, float score, float ambienceScore)
         {
-            if (player?.PlayerLitScoreProfile?.IsProxy != true) return;
+            if (player == null) return;
+            if (!IsFinite(score) || !IsFinite(ambienceScore)) return;
+            if (player.IsBrightnessProxyRequested && player.PlayerLitScoreProfile == null)
+                ToggleBrightnessProxyDirect(player, true);
+            var profile = player.PlayerLitScoreProfile;
+            if (profile?.IsProxy != true) return;
 
-            player.PlayerLitScoreProfile.frame0.multiFrameLitScore = score;
-            player.PlayerLitScoreProfile.frame0.ambienceScore = ambienceScore;
-            player.PlayerLitScoreProfile.HasScore = true;
+            profile.frame0.multiFrameLitScore = Mathf.Clamp(score, -1f, 1f);
+            profile.frame0.ambienceScore = ambienceScore;
+            profile.HasScore = true;
+            profile.lastProxyUpdateTime = Time.time;
         }
         public static bool TrySetProxyBrightnessStateDirect(ThatsLitPlayer player, float score, float ambienceScore, float litScoreFactor, float baseAmbienceScore)
         {
             if (player == null) return false;
+            if (!IsFinite(score) || !IsFinite(ambienceScore) || !IsFinite(litScoreFactor) || !IsFinite(baseAmbienceScore))
+                return false;
             if (player.IsBrightnessProxyRequested && player.PlayerLitScoreProfile == null)
                 ToggleBrightnessProxyDirect(player, true);
-            if (player.PlayerLitScoreProfile?.IsProxy != true) return false;
+            var profile = player.PlayerLitScoreProfile;
+            if (profile?.IsProxy != true) return false;
 
-            player.PlayerLitScoreProfile.frame0.multiFrameLitScore = score;
-            player.PlayerLitScoreProfile.frame0.ambienceScore = ambienceScore;
-            player.PlayerLitScoreProfile.HasScore = true;
-            player.PlayerLitScoreProfile.frame0.baseAmbienceScore = baseAmbienceScore;
-            player.PlayerLitScoreProfile.litScoreFactor = litScoreFactor;
+            profile.frame0.multiFrameLitScore = Mathf.Clamp(score, -1f, 1f);
+            profile.frame0.ambienceScore = ambienceScore;
+            profile.HasScore = true;
+            profile.frame0.baseAmbienceScore = baseAmbienceScore;
+            profile.litScoreFactor = litScoreFactor;
+            profile.lastProxyUpdateTime = Time.time;
             return true;
         }
         public static Action<Player> OnBeforePlayerSetup;
@@ -121,6 +160,19 @@ namespace ThatsLit
             return player?.Foliage?.FoliageScore ?? 0;
         }
         public static Func<Player, bool> ShouldSetupPlayer;
+        internal static bool InvokeShouldSetupPlayer(Player player)
+        {
+            var handler = ShouldSetupPlayer;
+            if (handler == null)
+                return true;
+
+            foreach (var d in handler.GetInvocationList())
+            {
+                if (d is Func<Player, bool> callback && !callback(player))
+                    return false;
+            }
+            return true;
+        }
         public static Action<ThatsLitGameworld> OnGameWorldSetup;
         public static Action OnGameWorldDestroyed;
         public static Action OnMainPlayerGUI;

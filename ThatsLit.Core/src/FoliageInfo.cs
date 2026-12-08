@@ -12,11 +12,11 @@ namespace ThatsLit
         public FoliageInfo(string name, Vector2 dir, float dis) { this.name = name; this.dir = dir; this.dis = dis; }
         public int CompareTo(FoliageInfo other)
         {
-            return Math.Sign(dis - other.dis);
+            return dis.CompareTo(other.dis);
         }
         public static bool operator == (FoliageInfo x, FoliageInfo y)
         {
-            return x.name == y.name && x.dis == y.dis && x.dir == y.dir;
+            return x.name == y.name && x.dis.Equals(y.dis) && x.dir.Equals(y.dir);
         }
         public static bool operator != (FoliageInfo x, FoliageInfo y)
         {
@@ -24,7 +24,7 @@ namespace ThatsLit
         }
         public override bool Equals(object obj)
         {
-            return this == (FoliageInfo)obj;
+            return obj is FoliageInfo other && this == other;
         }
         public override int GetHashCode() => (name, dir, dis).GetHashCode();
     }

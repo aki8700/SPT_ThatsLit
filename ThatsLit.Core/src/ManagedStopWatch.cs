@@ -8,6 +8,7 @@ namespace ThatsLit
     {
         Stopwatch sw;
         string id;
+        bool hasWarnedRunning;
 
         public ManagedStopWatch(string id) : this()
         {
@@ -16,18 +17,27 @@ namespace ThatsLit
 
         public void MaybeResume ()
         {
-            if (ThatsLitPlugin.EnableBenchmark.Value && ThatsLitPlugin.DebugInfo.Value)
+            if (ThatsLitPlugin.EnableBenchmark?.Value == true && ThatsLitPlugin.DebugInfo?.Value == true)
             {
                 if (sw == null) sw = new System.Diagnostics.Stopwatch();
                 if (sw.IsRunning)
                 {
-                    string message = $"[That's Lit] Benchmark stopwatch is not stopped! ({id})";
-                    Utility.SafeWarningNotification(message);
-                    Logger.LogWarning(message);
+                    if (!hasWarnedRunning)
+                    {
+                        hasWarnedRunning = true;
+                        string message = $"[That's Lit] Benchmark stopwatch is not stopped! ({id})";
+                        Utility.SafeWarningNotification(message);
+                        Logger.LogWarning(message);
+                    }
+                    sw.Reset();
                 }
                 sw.Start();
             }
-            else sw = null;
+            else
+            {
+                sw = null;
+                hasWarnedRunning = false;
+            }
         }
 
         public void Stop ()

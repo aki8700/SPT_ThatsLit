@@ -1,4 +1,4 @@
-﻿using BepInEx;
+using BepInEx;
 using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using DrakiaXYZ.VersionChecker;
@@ -25,7 +25,7 @@ namespace ThatsLit
         public const int TarkovVersion = 40743;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "That's Lit";
-        public const string ModVersion = "1.4100.3";
+        public const string ModVersion = "1.4100.4";
         public const string SPTGUID = "com.SPT.core";
         public const string SPTVersion = "4.1.0";
         private static long modVersionComparable;
@@ -37,7 +37,7 @@ namespace ThatsLit
                 if (modVersionComparable == 0)
                 {
                     var splitted = ModVersion.Split('.');
-                    modVersionComparable = int.Parse(splitted[0]) * 1_000000_000 + int.Parse(splitted[1]) * 1_000000 + int.Parse(splitted[2]);
+                    modVersionComparable = long.Parse(splitted[0]) * 1_000_000_000L + long.Parse(splitted[1]) * 1_000_000L + long.Parse(splitted[2]);
                 }
                 return modVersionComparable;
             }
@@ -52,6 +52,8 @@ namespace ThatsLit
     [BepInDependency("bastudio.updatenotifier", BepInDependency.DependencyFlags.SoftDependency)]
     public class ThatsLitPlugin : BaseUnityPlugin
     {
+        public static bool IsInitialized { get; private set; }
+        internal static bool IsBatchMode { get; private set; }
         internal static bool SAINLoaded { get; private set; }
         internal static ManagedStopWatch swUpdate, swFUpdate, swGUI, swFoliage, swTerrain, swScoreCalc, swSeenCoef, swEncountering, swExtraVisDis, swBlindFireScatter;
         static ThatsLitPlugin ()
@@ -69,6 +71,8 @@ namespace ThatsLit
         }
         private void Awake()
         {
+            IsBatchMode = Application.isBatchMode;
+
             if (!VersionChecker.CheckEftVersion(Logger, base.Info, Config))
             {
                 throw new Exception("Invalid EFT Version");
@@ -80,6 +84,7 @@ namespace ThatsLit
                 SAINLoaded = true;
             Patches();
             TryCheckUpdate();
+            IsInitialized = true;
         }
 
         void Start ()
@@ -88,7 +93,7 @@ namespace ThatsLit
             IEnumerator FikaHelper ()
             {
                 // Headless (batchmode) has no menu UI: never wait for it nor show toasts.
-                if (Application.isBatchMode) yield break;
+                if (IsBatchMode) yield break;
                 var wait = new WaitForSeconds(1f);
                 while (!PreloaderUI.Instantiated || CommonUI.Instance?.MenuScreen?.isActiveAndEnabled != true)
                     yield return wait;
@@ -110,7 +115,7 @@ namespace ThatsLit
             // The upstream .update_notifier tracks the SPT 3.10 line, so comparing against it
             // would only produce false "update available" warnings for this 4.1 port.
             // Kept as a guarded no-op-by-default so it can never throw during Awake().
-            if (Application.isBatchMode) return;
+            if (IsBatchMode) return;
             try
             {
                 if (!Chainloader.PluginInfos.TryGetValue("bastudio.updatenotifier", out var pluginInfo) || pluginInfo?.Instance == null)
@@ -150,7 +155,6 @@ namespace ThatsLit
 
             category = "1. Main";
             EnabledMod = Config.Bind(category, "Enable", true, "Enable the mod. Some features can't be re-enabled in raids.");
-            //ScoreOffset = Config.Bind(category, "Score Offset", 0f, "Modify the score ranging from -1 to 1, which reflect how much the player is lit. Starting from -0.4 a
 
             category = "2. Darkness / Brightness";
             EnabledLighting            = Config.Bind(category, "Enable", true, new ConfigDescription("Enable the module. With this turned off, AIs are not affected by your brightness.", null, new ConfigurationManagerAttributes() { Order                                                              = 101 }));
@@ -160,18 +164,17 @@ namespace ThatsLit
             DarknessImpactScaleOffset        = Config.Bind(category, "Darkness Impact Offset", 0.5f, new ConfigDescription("Scale how AI noticing players slower due to darkness. If That's Lit change bot reaction from 1s to 3s, setting to 100% will makes it 5s (double from 50%). Be careful when increasing this as it could easily breaks the combat balance.", new AcceptableValueRange<float>(0, 1.0f), new ConfigurationManagerAttributes() { Order                                           = 95 }));
             BrightnessImpactScaleOffset      = Config.Bind(category, "Brightness Impact Offset", 0.5f, new ConfigDescription("Scale how AI noticing players faster due to brightness. If That's Lit change bot reaction from 3s to 2s, setting to 100% will makes it 1s (double from 50%; will not make it lower than 50% of original). Be careful when increasing this as it could easily breaks the combat balance.", new AcceptableValueRange<float>(0f, 1.0f), new ConfigurationManagerAttributes() { Order                                       = 94 }));
             ExtraVisionDistanceScale     = Config.Bind(category, "Extra Vision Distance Scale", 1f, new ConfigDescription("Scale how AI noticing players from further under some circumstances. This is designed to compensate low night vision distance from SAIN, you may want to set this to 0 if you don't run SAIN.", new AcceptableValueRange<float>(0, 1f), new ConfigurationManagerAttributes() { Order = 93 }));
-            EnableFactoryNight         = Config.Bind(category, "Factory (Night)", true, "Enable darkness/brightness on the map.");
-            EnableLighthouse           = Config.Bind(category, "Lighthouse", true, "Enable darkness/brightness on the map.");
-            EnableShoreline            = Config.Bind(category, "Shoreline", true, "Enable darkness/brightness on the map.");
-            EnableReserve              = Config.Bind(category, "Reserve", true, "Enable darkness/brightness on the map.");
-            EnableWoods                = Config.Bind(category, "Woods", true, "Enable darkness/brightness on the map.");
-            EnableInterchange          = Config.Bind(category, "Interchange", true, "Enable darkness/brightness on the map.");
-            EnableCustoms              = Config.Bind(category, "Customs", true, "Enable darkness/brightness on the map.");
-            EnableStreets              = Config.Bind(category, "Streets", true, "Enable darkness/brightness on the map.");
-            EnableGroundZero              = Config.Bind(category, "Ground Zero", true, "Enable darkness/brightness on the map.");
+            EnableFactoryNight         = Config.Bind(category, "Factory (Night)", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableLighthouse           = Config.Bind(category, "Lighthouse", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableShoreline            = Config.Bind(category, "Shoreline", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableReserve              = Config.Bind(category, "Reserve", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableWoods                = Config.Bind(category, "Woods", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableInterchange          = Config.Bind(category, "Interchange", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableCustoms              = Config.Bind(category, "Customs", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableStreets              = Config.Bind(category, "Streets", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+            EnableGroundZero           = Config.Bind(category, "Ground Zero", true, "Enable darkness/brightness on the map. This config is used on raid start.");
             // EnableLab              = Config.Bind(category, "Lab", false, "Enable darkness/brightness on the map.");
-            // ShadowlessGroundZero       = Config.Bind(category, "ShadowlessGroundZero", true, "The top half of some big buildings in Ground Zero does not have proper colliders and thus mess with Ambience Shadow calculation. If you really feel it's a big problem, enable this to address the issue.");
-            VolumetricLightRenderer              = Config.Bind(category, "Observe Volumetric Lights", true, "Let Brightness Module reacts to volumetric lights. Disable this if it cause issues.");
+            VolumetricLightRenderer              = Config.Bind(category, "Observe Volumetric Lights", true, "Let Brightness Module react to volumetric lights. Disable this if it causes issues. Requires a game restart to take effect.");
              
             category                   = "3. Encountering Patch";
             EnabledEncountering        = Config.Bind(category,
@@ -186,8 +189,8 @@ namespace ThatsLit
             category                   = "4. Grasses & Foliage";
             EnabledGrasses             = Config.Bind(category, "Enable Grasses", true, new ConfigDescription("Enable the module. This enable grasses to block bot vision.", null, new ConfigurationManagerAttributes() { Order                                                                                    = 100 }));
             EnabledFoliage             = Config.Bind(category, "Enable Foliage", true, new ConfigDescription("Enable the module. This enable foliage to distract distant bots.", null, new ConfigurationManagerAttributes() { Order                                                                                    = 100 }));
-            EnabledBushRatting             = Config.Bind(category, "Enable Bush Ratting", true, new ConfigDescription("Enable the module. This enable foliage to distract distant bots.", null, new ConfigurationManagerAttributes() { Order                                                                                    = 100 }));
-            EnableFoliageSpatialGrid       = Config.Bind(category, "Foliage Spatial Grid", true, new ConfigDescription("Pre-index static map foliage colliders into an in-memory 2D spatial broadphase on raid start to skip Physics.OverlapSphereNonAlloc when no static foliage is nearby (runs exact PhysX on contact). Disable if a mod dynamically spawns or moves foliage colliders mid-raid.", null, new ConfigurationManagerAttributes() { Order = 98 }));
+            EnabledBushRatting             = Config.Bind(category, "Enable Bush Ratting", true, new ConfigDescription("Enable close-range bush concealment. Allows hiding inside dense foliage to let nearby bots overlook you depending on pose and foliage type.", null, new ConfigurationManagerAttributes() { Order                                                                                    = 100 }));
+            EnableFoliageSpatialGrid       = Config.Bind(category, "Foliage Spatial Grid", true, new ConfigDescription("Pre-index static map foliage colliders into an in-memory 2D spatial broadphase on first foliage query to skip Physics.OverlapSphereNonAlloc when no static foliage is nearby (runs exact PhysX on contact). Disable if a mod dynamically spawns or moves foliage colliders mid-raid.", null, new ConfigurationManagerAttributes() { Order = 98 }));
             FoliageImpactScale         = Config.Bind(category,
                                             "Foliage Impact Scale",
                                             1f,
@@ -235,8 +238,8 @@ namespace ThatsLit
             category                   = "8. Debug";
             DebugInfo                  = Config.Bind(category, "Debug Info (Expensive)", false, "A lot of gibberish.");
             DebugTexture               = Config.Bind(category, "Debug Texture", false, new ConfigDescription("", null, new ConfigurationManagerAttributes() { IsAdvanced                                                                        = true }));
-            EnableHideout              = Config.Bind(category, "Hideout", false, "Enable darkness/brightness on the map.");
-            EnableBenchmark              = Config.Bind(category, "Benchmark", false, "");
+            EnableHideout              = Config.Bind(category, "Hideout", false, "Enable darkness/brightness in the Hideout. This config is used on load.");
+            EnableBenchmark              = Config.Bind(category, "Benchmark", false, "Display per-module frame time benchmarks. Requires Debug Info (Expensive) to be enabled.");
             DebugTerrain               = Config.Bind(category, "Debug Terrain", false, new ConfigDescription("", null, new ConfigurationManagerAttributes() { IsAdvanced                                                                        = true }));
             DebugCompat               = Config.Bind(category, "Debug Compat", false, new ConfigDescription("", null, new ConfigurationManagerAttributes() { IsAdvanced                                                                        = true }));
             DebugProxy               = Config.Bind(category, "Debug Proxy", false, new ConfigDescription("", null, new ConfigurationManagerAttributes() { IsAdvanced                                                                        = true }));
@@ -280,13 +283,10 @@ namespace ThatsLit
         public static ConfigEntry<bool> EnableNearestBotSteering { get; private set; }
         public static ConfigEntry<bool> EnableExtraFlashLightReaction { get; private set; }
         public static ConfigEntry<bool> AlternativeReactionFluctuation { get; private set; }
-        public static ConfigEntry<float> ScoreOffset { get; private set; }
         public static ConfigEntry<float> DarknessImpactScaleOffset { get; private set; }
         public static ConfigEntry<float> BrightnessImpactScaleOffset { get; private set; }
         public static float DarknessImpactScale => DarknessImpactScaleOffset.Value * 2f;
         public static float BrightnessImpactScale => BrightnessImpactScaleOffset.Value * 2f;
-        public static ConfigEntry<float> ExtraDarknessImpactScale { get; private set; }
-        public static ConfigEntry<float> ExtraBrightnessImpactScale { get; private set; }
         public static ConfigEntry<float> ExtraVisionDistanceScale { get; private set; }
         public static ConfigEntry<float> FinalOffset { get; private set; }
         public static ConfigEntry<float> FinalImpactScaleDelaying { get; private set; }
@@ -305,8 +305,6 @@ namespace ThatsLit
         // public static ConfigEntry<bool> EnableLab { get; private set; }
         public static ConfigEntry<bool> EnableWoods { get; private set; }
         public static ConfigEntry<bool> EnableHideout { get; private set; }
-        public static ConfigEntry<bool> ShadowlessGroundZero { get; private set; }
-        public static ConfigEntry<bool> ShadowlessStreets { get; private set; }
         public static ConfigEntry<bool> EnableBenchmark { get; private set; }
         // public static ConfigEntry<bool> AlternativeMeterUnicde { get; private set; }
         public static ConfigEntry<int> ResLevel { get; private set; }
@@ -349,23 +347,46 @@ namespace ThatsLit
             new BlindFirePatch().Enable();
             if (SAINLoaded)
             {
-                if (SainNightHandoffPatch.FindTarget() != null)
+                try
                 {
-                    new SainNightHandoffPatch().Enable();
-                    Logger.LogMessage("SAIN detected: That's Lit replaces SAIN's night sight delay for the human players it has brightness for.");
+                    if (SainNightHandoffPatch.FindTarget() != null)
+                    {
+                        new SainNightHandoffPatch().Enable();
+                        Logger.LogMessage("SAIN detected: That's Lit replaces SAIN's night sight delay for the human players it has brightness for.");
+                    }
+                    else
+                        Logger.LogWarning("SAIN detected, but its night sight hook was not found. Darkness may delay detection twice. See the README section Lighting with SAIN.");
                 }
-                else
-                    Logger.LogWarning("SAIN detected, but its night sight hook was not found. Darkness may delay detection twice. See the README section Lighting with SAIN.");
+                catch (Exception ex)
+                {
+                    Logger.LogWarning($"SAIN detected, but failed to enable SainNightHandoffPatch: {ex.Message}");
+                }
+
+                try
+                {
+                    new SainAimingDelayResetPatch().Enable();
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning($"SAIN detected, but failed to enable SainAimingDelayResetPatch: {ex.Message}");
+                }
             }
             if (Chainloader.PluginInfos.ContainsKey(CometLightingHandoffPatch.CometGuid))
             {
-                if (CometLightingHandoffPatch.FindTarget() != null)
+                try
                 {
-                    new CometLightingHandoffPatch().Enable();
-                    Logger.LogMessage("COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.");
+                    if (CometLightingHandoffPatch.FindTarget() != null)
+                    {
+                        new CometLightingHandoffPatch().Enable();
+                        Logger.LogMessage("COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.");
+                    }
+                    else
+                        Logger.LogWarning("COMET detected, but its lighting hook was not found. Both mods may delay detection in darkness. See the README section Lighting with COMET.");
                 }
-                else
-                    Logger.LogWarning("COMET detected, but its lighting hook was not found. Both mods may delay detection in darkness. See the README section Lighting with COMET.");
+                catch (Exception ex)
+                {
+                    Logger.LogWarning($"COMET detected, but failed to enable CometLightingHandoffPatch: {ex.Message}");
+                }
             }
         }
 

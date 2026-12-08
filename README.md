@@ -46,7 +46,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ## Installation
 
 ### Single-Player (Solo SPT 4.1.x)
-1. Download the release archive (`ThatsLit_1.4100.3_SPT4.1.zip`).
+1. Download the release archive (`ThatsLit_1.4100.4_SPT4.1.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).
@@ -79,7 +79,7 @@ That's Lit lets AIs overlook you when you are blended in the shadow, or spot you
 
 By default, 2 meters are displayed at the top left corner for you to learn the mechanic, and they can be disabled in the F12 menu:
 - The first is the **brightness meter**, showing how dark (left) and how bright (right) you are.
-- The second is the **factor meter** (squared score), showing the rough effectiveness of your brightness against AIs.
+- The second is the **factor meter** (cubed score), showing the rough effectiveness of your brightness against AIs.
 
 The mod is developed with SAIN and Realism in mind. It works fine without them, though the default experience may feel easier depending on your setup.
 
@@ -109,7 +109,7 @@ Key factors include:
 All settings are available through the **F12** BepInEx Configuration Manager menu. If That's Lit is not listed there, verify it is installed in `BepInEx\plugins\ThatsLit\`.
 
 ### Maps
-All maps are supported. The Brightness module is automatically disabled on Day Factory and The Lab because lighting is bright everywhere and camera rendering would waste FPS.
+The Brightness module is supported on hardcoded maps: **Customs**, **Woods**, **Shoreline**, **Interchange**, **Reserve**, **Lighthouse**, **Streets of Tarkov**, **Ground Zero**, and **Night Factory** (plus optional **Hideout** in Debug settings). It is automatically disabled on **Day Factory** and **The Lab** (bright everywhere, saving FPS), as well as on any unregistered map (such as **The Labyrinth** or custom maps), where other non-brightness modules still operate.
 
 ### Custom Gear Compatibility (`*.thatslitcompat.json`)
 Custom lights, lasers, NVGs, and thermal scopes/goggles can be registered through any `*.thatslitcompat.json` file placed anywhere inside `BepInEx\plugins\`. See `default.thatslitcompat.json`, `empty.thatslitcompat.json`, and `That's Lit Compat Guide.md` included in the release.

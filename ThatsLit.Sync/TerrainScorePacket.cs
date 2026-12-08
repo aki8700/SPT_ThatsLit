@@ -29,6 +29,13 @@ namespace ThatsLit.Sync
 
         public void Deserialize(NetDataReader reader)
         {
+            if (reader == null || reader.AvailableBytes < PayloadSize)
+            {
+                version = 0;
+                netId = 0;
+                return;
+            }
+
             version = reader.GetByte();
             netId = reader.GetInt();
             // Always consume the full v1 payload (keeps the reader aligned if several packets share a datagram);
@@ -43,8 +50,16 @@ namespace ThatsLit.Sync
         {
             writer.PutUnmanaged(version);
             writer.PutUnmanaged(netId);
-            for (int i = 0; i < BucketCount; i++) writer.PutUnmanaged(prone[i]);
-            for (int i = 0; i < BucketCount; i++) writer.PutUnmanaged(regular[i]);
+            for (int i = 0; i < BucketCount; i++)
+            {
+                ushort value = (prone != null && i < prone.Length) ? prone[i] : (ushort)0;
+                writer.PutUnmanaged(value);
+            }
+            for (int i = 0; i < BucketCount; i++)
+            {
+                ushort value = (regular != null && i < regular.Length) ? regular[i] : (ushort)0;
+                writer.PutUnmanaged(value);
+            }
         }
 
         [StructLayout(LayoutKind.Explicit)]

@@ -11,6 +11,9 @@ namespace ThatsLit
         public bool IsProxy { get; set; }
         // True once frame0 holds a real score: sampled locally, or received for a proxy.
         internal bool HasScore;
+        internal bool hasAnyPixelSample;
+        internal float lastProxyUpdateTime = float.NegativeInfinity;
+        internal bool HasFreshScore(float maxAge = 10f) => HasScore && (!IsProxy || (Time.time - lastProxyUpdateTime <= maxAge));
         internal float lum3s, lum1s, lum10s;
         public FrameStats frame0, frame1, frame2, frame3, frame4, frame5;
         internal float detailBonusSmooth;
@@ -120,6 +123,12 @@ namespace ThatsLit
         internal int cachedReadAngleIndex;
         internal bool useCachedPixelsOnSkip;
 
+        internal void InvalidateAngleCache()
+        {
+            for (int i = 0; i < cachedAngleSamples.Length; i++)
+                cachedAngleSamples[i].hasSample = false;
+        }
+
         internal void ClearCachedAngleSamples()
         {
             for (int i = 0; i < cachedAngleSamples.Length; i++)
@@ -157,6 +166,7 @@ namespace ThatsLit
         {
             CountingJobHandle.Complete();
             hasPendingCount = false;
+            hasAnyPixelSample = false;
             ClearCachedAngleSamples();
             if (persistentThresholds.IsCreated) persistentThresholds.Dispose();
             if (persistentCounted.IsCreated) persistentCounted.Dispose();
@@ -182,7 +192,7 @@ namespace ThatsLit
             DisposeBuffers();
         }
 
-        public struct CountPixelsJob : IJobParallelFor, IDisposable
+        public struct CountPixelsJob : IJobParallelFor
         {
             [Unity.Collections.LowLevel.Unsafe.NativeSetThreadIndex]
             public int threadIndex;
@@ -196,13 +206,6 @@ namespace ThatsLit
             public NativeArray<float> lum; // lum, lumNonDark
             [ReadOnly]
             public NativeArray<float> thresholds; // thresholdShine, thresholdHigh, thresholdHighMid, thresholdMid, thresholdMidLow, thresholdLow
-
-            public void Dispose()
-            {
-                counted.Dispose();
-                lum.Dispose();
-                thresholds.Dispose();
-            }
 
             public void Execute(int index)
             {
@@ -221,14 +224,17 @@ namespace ThatsLit
                 if (pxLum < thresholds[5])
                 {
                     counted[threadIndexOffset + 6] += 1;
-                    lum[lumIndexOffset + 1] += pxLum;
                 }
-                else if (pxLum >= thresholds[0]) counted[threadIndexOffset + 0] += 1;
-                else if (pxLum >= thresholds[1]) counted[threadIndexOffset + 1] += 1;
-                else if (pxLum >= thresholds[2]) counted[threadIndexOffset + 2] += 1;
-                else if (pxLum >= thresholds[3]) counted[threadIndexOffset + 3] += 1;
-                else if (pxLum >= thresholds[4]) counted[threadIndexOffset + 4] += 1;
-                else if (pxLum >= thresholds[5]) counted[threadIndexOffset + 5] += 1;
+                else
+                {
+                    lum[lumIndexOffset + 1] += pxLum;
+                    if (pxLum >= thresholds[0]) counted[threadIndexOffset + 0] += 1;
+                    else if (pxLum >= thresholds[1]) counted[threadIndexOffset + 1] += 1;
+                    else if (pxLum >= thresholds[2]) counted[threadIndexOffset + 2] += 1;
+                    else if (pxLum >= thresholds[3]) counted[threadIndexOffset + 3] += 1;
+                    else if (pxLum >= thresholds[4]) counted[threadIndexOffset + 4] += 1;
+                    else if (pxLum >= thresholds[5]) counted[threadIndexOffset + 5] += 1;
+                }
 
                 counted[threadIndexOffset + 7] += 1;
             }

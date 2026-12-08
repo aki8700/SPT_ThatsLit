@@ -14,22 +14,52 @@ namespace ThatsLit
 
         // SAIN 4.5.x: float EnemyGainSightClass.CalcTimeModifier(bool flareEnabled, Enemy Enemy)
         internal static MethodInfo FindTarget()
+            => TryResolveTarget(out _);
+
+        private static MethodInfo TryResolveTarget(out Func<object, EnemyInfo> getter)
         {
+            getter = null;
             var type = AccessTools.TypeByName("SAIN.SAINComponent.Classes.EnemyClasses.EnemyGainSightClass");
-            return type == null ? null : AccessTools.Method(type, "CalcTimeModifier");
+            if (type == null)
+                return null;
+
+            var method = AccessTools.Method(type, "CalcTimeModifier");
+            if (method == null || method.ReturnType != typeof(float))
+                return null;
+
+            var parameters = method.GetParameters();
+            if (parameters.Length < 2)
+                return null;
+
+            var enemyType = parameters[1].ParameterType;
+            if (enemyType == null || enemyType.IsByRef)
+                return null;
+
+            getter = SainEnemy.TryCreateEnemyInfoGetter(enemyType);
+            return getter != null ? method : null;
         }
 
         protected override MethodBase GetTargetMethod()
         {
-            var target = FindTarget();
-            enemyInfoOf = SainEnemy.EnemyInfoGetter(target.GetParameters()[1].ParameterType);
+            var target = TryResolveTarget(out var getter);
+            enemyInfoOf = getter;
             return target;
         }
 
         [PatchPostfix]
         public static void PatchPostfix(object __1, ref float __result)
         {
-            if (__result > 1f && __1 != null && SeenCoefPatch.AppliesBrightness(enemyInfoOf(__1)))
+            if (float.IsNaN(__result) || float.IsInfinity(__result))
+                return;
+            if (__result <= 1f || __1 == null || enemyInfoOf == null)
+                return;
+            if (ThatsLitPlugin.DarknessImpactScaleOffset == null
+                || ThatsLitPlugin.FinalImpactScaleDelaying == null
+                || ThatsLitPlugin.DarknessImpactScale <= 0f
+                || ThatsLitPlugin.FinalImpactScaleDelaying.Value <= 0f)
+                return;
+
+            if (SeenCoefPatch.AppliesBrightness(enemyInfoOf(__1)))
                 __result = 1f;
         }
     }

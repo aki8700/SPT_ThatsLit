@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Comfort.Common;
@@ -19,13 +19,13 @@ namespace ThatsLit
     {
         /// <summary>
         /// Shows an in-game warning toast. No-op on headless (batchmode) and never throws
-        /// (the notification UI may not exist yet, e.g. during Awake or on dedicated hosts).
+        /// (the notification UI may not exist yet, e.g. during Awake, on dedicated hosts, or if called off the main thread).
         /// </summary>
         internal static void SafeWarningNotification(string message, EFT.Communications.ENotificationDurationType duration = EFT.Communications.ENotificationDurationType.Default)
         {
-            if (Application.isBatchMode) return;
             try
             {
+                if (ThatsLitPlugin.IsBatchMode) return;
                 EFT.Communications.NotificationManager.DisplayWarningNotification(message, duration);
             }
             catch (Exception e)
@@ -88,19 +88,21 @@ namespace ThatsLit
 
         internal static float GetInGameDayTime()
         {
-            if (Singleton<GameWorld>.Instance?.GameDateTime == null) return 19f;
+            var gameDateTime = Singleton<GameWorld>.Instance?.GameDateTime;
+            if (gameDateTime == null) return 19f;
 
-            var GameDateTime = Singleton<GameWorld>.Instance.GameDateTime.Calculate();
+            var current = gameDateTime.Calculate();
 
-            float minutes = GameDateTime.Minute / 59f;
-            return GameDateTime.Hour + minutes;
+            float minutes = current.Minute / 60f;
+            return current.Hour + minutes;
         }
 
         internal static float GetNightProgress()
         {
             var time = GetInGameDayTime();
-            if (time < 12) time += 4; // 20 => 0, 24 => 4, 0 => 4, 6 => 10 
-            return Mathf.InverseLerp(0f, 10f, time);
+            // 20 => 0, 24 => 4, 0 => 4, 6 => 10; daytime [12, 20) => 0
+            float nightHours = time >= 20f ? time - 20f : (time < 12f ? time + 4f : 0f);
+            return Mathf.InverseLerp(0f, 10f, nightHours);
         }
         internal static float GetDayProgress()
         {
@@ -352,9 +354,17 @@ namespace ThatsLit
                     CollectDevicesInStackSlot(((AmmoBox)collection).Cartridges, ref result);
                     break;
                 default:
-                    foreach (EFT.InventoryLogic.IContainer container in collection.Containers)
-                        foreach (Item child in container.Items)
-                            CollectDevices(child, ref result);
+                    var containers = collection.Containers;
+                    if (containers != null)
+                    {
+                        foreach (EFT.InventoryLogic.IContainer container in containers)
+                        {
+                            var items = container?.Items;
+                            if (items == null) continue;
+                            foreach (Item child in items)
+                                CollectDevices(child, ref result);
+                        }
+                    }
                     break;
             }
         }
@@ -384,26 +394,30 @@ namespace ThatsLit
 
         static void CollectDevicesInStackSlot(EFT.InventoryLogic.StackSlot stackSlot, ref ThatsLitCompat.DeviceMode result)
         {
-            if (stackSlot == null) return;
-            if (stackSlot.Items is List<Item> list)
+            var items = stackSlot?.Items;
+            if (items == null) return;
+            if (items is List<Item> list)
             {
                 for (int i = 0; i < list.Count; i++)
                     CollectDevices(list[i], ref result);
             }
             else
             {
-                foreach (Item child in stackSlot.Items)
+                foreach (Item child in items)
                     CollectDevices(child, ref result);
             }
         }
 
         internal static (ThatsLitCompat.DeviceMode mode, ThatsLitCompat.DeviceMode modeSub) DetermineShiningEquipments(Player player)
         {
-            ThatsLitCompat.DeviceMode mode, modeSub;
-            Weapon activeWeapon = player?.ActiveSlot?.ContainedItem as Weapon;
-            mode = CheckDevicesOnItem(activeWeapon);
-            modeSub = default;
-         
+            if (player == null)
+                return (default, default);
+
+            var activeSlot = player.ActiveSlot;
+            Weapon activeWeapon = activeSlot?.ContainedItem as Weapon;
+            ThatsLitCompat.DeviceMode mode = CheckDevicesOnItem(activeWeapon);
+            ThatsLitCompat.DeviceMode modeSub = default;
+
             InventoryEquipment equipment = player.Inventory?.Equipment;
             if (equipment == null)
                 return (mode, modeSub);
@@ -411,31 +425,34 @@ namespace ThatsLit
             mode = ThatsLitCompat.DeviceMode.MergeMax(mode, CheckDevicesOnItem(equipment.GetSlot(EquipmentSlot.Headwear)?.ContainedItem));
 
             // If not ActiveWeapon (which is already checked on top)
-            if (player?.ActiveSlot != equipment.GetSlot(EquipmentSlot.FirstPrimaryWeapon))
+            var firstPrimarySlot = equipment.GetSlot(EquipmentSlot.FirstPrimaryWeapon);
+            if (activeSlot != firstPrimarySlot)
             {
-                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(equipment.GetSlot(EquipmentSlot.FirstPrimaryWeapon)?.ContainedItem));
+                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(firstPrimarySlot?.ContainedItem));
             }
 
-
-            if (player?.ActiveSlot != equipment.GetSlot(EquipmentSlot.SecondPrimaryWeapon))
+            var secondPrimarySlot = equipment.GetSlot(EquipmentSlot.SecondPrimaryWeapon);
+            if (activeSlot != secondPrimarySlot)
             {
-                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(equipment.GetSlot(EquipmentSlot.SecondPrimaryWeapon)?.ContainedItem));
+                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(secondPrimarySlot?.ContainedItem));
             }
 
-
-            if (player?.ActiveSlot != equipment.GetSlot(EquipmentSlot.Holster))
+            var holsterSlot = equipment.GetSlot(EquipmentSlot.Holster);
+            if (activeSlot != holsterSlot)
             {
-                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(equipment.GetSlot(EquipmentSlot.Holster)?.ContainedItem));
+                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(holsterSlot?.ContainedItem));
             }
 
             return (mode, modeSub);
         }
         static ThatsLitCompat.DeviceMode GetDeviceMode(string itemTemplateId, int selectedMode)
         {
+            if (string.IsNullOrEmpty(itemTemplateId)) return default;
             ThatsLitCompat.Devices.TryGetValue(itemTemplateId, out var compat);
             if (compat == null) return default;
 
-            if (compat.TemplateInstance?.modes == null || compat.TemplateInstance.modes.Length <= selectedMode)
+            var modes = compat.TemplateInstance?.modes;
+            if (modes == null || selectedMode < 0 || modes.Length <= selectedMode)
             {
                 if (ThatsLitPlayer.IsDebugSampleFrame)
                 {
@@ -446,7 +463,7 @@ namespace ThatsLit
                 }
                 return default;
             }
-            return compat.TemplateInstance.modes[selectedMode];
+            return modes[selectedMode];
         }
 
         public static void GUILayoutDrawAsymetricMeter(int level, bool alternative = false, GUIStyle style = null)
@@ -814,8 +831,9 @@ namespace ThatsLit
 
         public static string DetermineDir (Vector3 dir)
         {
-            var dirFlat = (new Vector2 (dir.x, dir.z)).normalized;
-            var angle = Vector2.SignedAngle(Vector2.up, dirFlat);
+            var dirFlat = new Vector2(dir.x, dir.z);
+            if (dirFlat.sqrMagnitude < 1e-6f) return "?";
+            var angle = Vector2.SignedAngle(dirFlat, Vector2.up);
             if (angle >= -22.5f && angle <= 22.5f)
             {
                 return "N";
@@ -852,6 +870,7 @@ namespace ThatsLit
         }
         internal static T ExpensiveCopyComponent<T>(T original, GameObject destination, System.Reflection.BindingFlags bindingFlags) where T : Component
         {
+            if (original == null || destination == null) return null;
             System.Type type = original.GetType();
             Component copy = destination.AddComponent(type);
             System.Reflection.FieldInfo[] fields = type.GetFields(bindingFlags);
@@ -864,9 +883,10 @@ namespace ThatsLit
 
         internal static float GetPoseFactor(float currentPoseLevel, float maxPoseLevel, bool isInPronePose)
         {
+            if (maxPoseLevel <= 0f) maxPoseLevel = 1f;
             var pPoseFactor = currentPoseLevel / maxPoseLevel * 0.6f + 0.4f; // crouch: 0.4f
             if (isInPronePose) pPoseFactor -= 0.4f; // prone: 0
-            pPoseFactor += 0.05f; // base -> prone -> 0.05f, crouch -> 0.45f (Prevent devide by zero)
+            pPoseFactor += 0.05f; // base -> prone -> 0.05f, crouch -> 0.45f (Prevent divide by zero)
             pPoseFactor = Mathf.Clamp01(pPoseFactor);
             return pPoseFactor;
         }
@@ -878,17 +898,31 @@ namespace ThatsLit
 
         internal static float GetObservedTerrainDetailScoreProne (Player player, Vector3 observerEyePos, Vector3 observerLookDir, float base3x3TerrainScore)
         {
+            if (player?.MovementContext == null) return base3x3TerrainScore;
+            var playerParts = player.MainParts;
+            if (playerParts == null
+                || !playerParts.TryGetValue(BodyPartType.leftLeg, out var leftLeg) || leftLeg == null
+                || !playerParts.TryGetValue(BodyPartType.rightLeg, out var rightLeg) || rightLeg == null
+                || !playerParts.TryGetValue(BodyPartType.head, out var head) || head == null)
+            {
+                return base3x3TerrainScore;
+            }
+
             // Calculating cutoff from lying on slopes
             var playerSurfaceNormal = player.MovementContext.SurfaceNormal;
-            System.Collections.Generic.Dictionary<BodyPartType, EnemyPart> playerParts = player.MainParts;
-            Vector3 playerLegPos = (playerParts[BodyPartType.leftLeg].Position + playerParts[BodyPartType.rightLeg].Position) / 2f;
-            var playerLegToHead = playerParts[BodyPartType.head].Position - playerLegPos;
+            Vector3 playerLegPos = (leftLeg.Position + rightLeg.Position) / 2f;
+            var playerLegToHead = head.Position - playerLegPos;
+            float legToHeadSqrMag = playerLegToHead.sqrMagnitude;
+            if (legToHeadSqrMag < 1e-6f) return base3x3TerrainScore;
+
             var playerLegToBotEye = observerEyePos - playerLegPos;
+            if (playerLegToBotEye.sqrMagnitude < 1e-6f) return base3x3TerrainScore;
+
             var playerDirInView = Vector3.ProjectOnPlane(playerLegToHead, -playerLegToBotEye);
             // projected length = 1.0x original => perpendicular (most visible)
-            var sizeInViewFactor = playerDirInView.magnitude / playerLegToHead.magnitude;
+            var sizeInViewFactor = playerDirInView.magnitude / Mathf.Sqrt(legToHeadSqrMag);
             // BUT this means players lying flat which should get covers could be considered very visible (lying horizontally in view)
-            
+
             // bot -> ↖ player (opposite side of ground, must ignore) #1
             // bot -> ↘ player (opposite side of ground, must ignore) #2
             // bot -> ↗ player
@@ -898,15 +932,18 @@ namespace ThatsLit
             if (facingAngle > 90f) sizeInViewFactor *= Mathf.InverseLerp(180f, 90f, facingAngle);
             else sizeInViewFactor *= Mathf.InverseLerp(0, 90f, facingAngle);
 
-            var surfaceNormalAngle = Vector3.Angle(playerSurfaceNormal, playerLegToBotEye);
-            sizeInViewFactor *= Mathf.InverseLerp(0f, 90f, surfaceNormalAngle);
+            if (playerSurfaceNormal.sqrMagnitude >= 1e-6f)
+            {
+                var surfaceNormalAngle = Vector3.Angle(playerSurfaceNormal, playerLegToBotEye);
+                sizeInViewFactor *= Mathf.InverseLerp(0f, 90f, surfaceNormalAngle);
+            }
 
             return base3x3TerrainScore * sizeInViewFactor;
         }
 
         internal static bool IsPMCSpawnType (WildSpawnType? spawnType)
         {
-            return spawnType != null && spawnType == WildSpawnType.pmcBEAR || spawnType == WildSpawnType.pmcUSEC;
+            return spawnType == WildSpawnType.pmcBEAR || spawnType == WildSpawnType.pmcUSEC;
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿#define DEBUG_DETAILS
+#define DEBUG_DETAILS
 using SPT.Reflection.Patching;
 using HarmonyLib;
 using System.Reflection;
@@ -36,7 +36,8 @@ namespace ThatsLit
             if (__instance.Person == null || __instance.Person.IsAI) return;
             float vd = __instance.Owner.LookSensor.VisibleDist;
             var look = __instance.Owner.Settings?.FileSettings?.Look;
-            float vanillaBase = (__instance.Person.AIData != null && __instance.Person.AIData.UsingLight && look != null && vd < look.ENEMY_LIGHT_START_DIST)
+            var aiData = __instance.Person.AIData;
+            float vanillaBase = (aiData != null && aiData.UsingLight && look != null && vd < look.ENEMY_LIGHT_START_DIST)
                 ? look.ENEMY_LIGHT_ADD
                 : 1f;
             // Separate EFT's vanilla base (1 or ENEMY_LIGHT_ADD) so SAIN's -VisibleDist rejection is still caught when a flashlight is active.
@@ -44,140 +45,153 @@ namespace ThatsLit
             float effectiveDist = vd + __result;
 
             ThatsLitPlugin.swExtraVisDis.MaybeResume();
-            if (!ThatsLitPlugin.EnabledMod.Value
-             || ThatsLitPlugin.ExtraVisionDistanceScale.Value == 0
-             || !ThatsLitPlugin.EnabledLighting.Value
-             || ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(__instance.Owner?.Profile?.Info?.Settings?.Role))
+            try
             {
-                ThatsLitPlugin.swExtraVisDis.Stop();
-                return;
-            }
-
-            if (Singleton<ThatsLitGameworld>.Instance?.ScoreCalculator == null)
-            {
-                ThatsLitPlugin.swExtraVisDis.Stop();
-                return;
-            }
-
-            float addVisibility = 0f;
-            ThatsLitPlayer player = null;
-            Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(__instance.Person, out player);
-            if (player == null || player.PlayerLitScoreProfile == null)
-            {
-                ThatsLitPlugin.swExtraVisDis.Stop();
-                return;
-            }
-
-
-            bool isNearest = false;
-            if (player.lastNearest == __instance.Owner)
-            {
-                isNearest = true;
-                if (player.DebugInfo != null)
+                if (!ThatsLitPlugin.EnabledMod.Value
+                 || ThatsLitPlugin.ExtraVisionDistanceScale.Value == 0
+                 || !ThatsLitPlugin.EnabledLighting.Value
+                 || (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(__instance.Owner?.Profile?.Info?.Settings?.Role)))
                 {
-                    player.DebugInfo.lastDisComp = 0f;
-                    player.DebugInfo.lastDisCompThermal = 0f;
-                    player.DebugInfo.lastDisCompNVG = 0f;
-                    player.DebugInfo.lastDisCompDay = 0f;
+                    return;
                 }
-            }
 
-            bool thermalActive = false, nvgActive = false;
-            float thermalRange = 0;
-
-            var botNVG = __instance.Owner?.NightVision;
-            if (botNVG?.UsingNow == true) // goggles
-            {
-                NightVisionComponent.EMask? mask = botNVG.NightVisionItem?.Template?.Mask;
-                thermalActive = mask == EFT.InventoryLogic.NightVisionComponent.EMask.Thermal;
-                nvgActive = mask != null && mask != EFT.InventoryLogic.NightVisionComponent.EMask.Thermal;
-                if (thermalActive)
-                    thermalRange = ThatsLitCompat.FindGoggle(botNVG.NightVisionItem)?.thermal?.effectiveDistance ?? 200f;
-            }
-            else
-            {
-                EFT.InventoryLogic.SightComponent sightMod = __instance.Owner?.GetPlayer?.ProceduralWeaponAnimation?.CurrentAimingMod;
-                if (sightMod != null)
+                WildSpawnType spawnType = __instance.Owner?.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault;
+                BotImpactType botImpactType = Utility.GetBotImpactType(spawnType);
+                if ((botImpactType == BotImpactType.BOSS && !ThatsLitPlugin.IncludeBosses.Value)
+                 || Utility.IsExcludedSpawnType(spawnType))
                 {
-                    var scope = ThatsLitCompat.FindScope(sightMod);
-                    if (scope?.thermal != null)
+                    return;
+                }
+
+                float addVisibility = 0f;
+                ThatsLitPlayer player = null;
+                Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(__instance.Person, out player);
+                if (player == null)
+                {
+                    return;
+                }
+
+
+                bool isNearest = false;
+                if (player.lastNearest == __instance.Owner)
+                {
+                    isNearest = true;
+                    if (player.DebugInfo != null)
                     {
-                        thermalActive = true;
-                        thermalRange = scope.thermal.effectiveDistance;
+                        player.DebugInfo.lastDisComp = 0f;
+                        player.DebugInfo.lastDisCompThermal = 0f;
+                        player.DebugInfo.lastDisCompNVG = 0f;
+                        player.DebugInfo.lastDisCompDay = 0f;
                     }
-                    else if (scope?.nightVision != null)
-                        nvgActive = true;
                 }
-            }
 
-            FrameStats frame0 = player.PlayerLitScoreProfile?.frame0 ?? default;
-            // Compensate from the effective (SAIN-scaled) distance, not the raw LookSensor distance: otherwise SAIN's scaling
-            // is counted twice, and SAIN's +1000 "always visible" naturally yields compensation <= 0 here.
-            float originalDist = effectiveDist;
-            if (thermalActive)
-            {
-                float compensation = thermalRange - originalDist;
-                if (compensation > 0) addVisibility += UnityEngine.Random.Range(0.5f, 1f) * compensation * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
-                if (isNearest && player.DebugInfo != null)
-                    player.DebugInfo.lastDisCompThermal = compensation;
-            }
-            else if (nvgActive && frame0.ambienceScore < 0) // Base + Sun/Moon < 0
-            {
-                float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
-                float scale;
-                if (player.LightAndLaserState.IRLight)
-                    scale = 3.5f;
-                else if (player.LightAndLaserState.IRLaser)
-                    scale = 3f;
+                bool thermalActive = false, nvgActive = false;
+                float thermalRange = 0;
+
+                var botNVG = __instance.Owner?.NightVision;
+                if (botNVG?.UsingNow == true) // goggles
+                {
+                    NightVisionComponent.EMask? mask = botNVG.NightVisionItem?.Template?.Mask;
+                    thermalActive = mask == EFT.InventoryLogic.NightVisionComponent.EMask.Thermal;
+                    nvgActive = mask != null && mask != EFT.InventoryLogic.NightVisionComponent.EMask.Thermal;
+                    if (thermalActive)
+                        thermalRange = ThatsLitCompat.FindGoggle(botNVG.NightVisionItem)?.thermal?.effectiveDistance ?? 200f;
+                }
                 else
-                    scale = 2.5f;
-                scale = Mathf.Lerp(1, scale, Mathf.Clamp01(frame0.ambienceScore / -1f)); // The darker the ambience, the more effective the NVG is
-
-                float compensation = __instance.Owner.Settings.FileSettings.Look.MIDDLE_DIST - originalDist;
-                if (compensation > 0)
                 {
-                    compensation *= 1f - fogFactor;
-                    compensation *= scale;
-                    compensation *= player.PlayerLitScoreProfile.litScoreFactor * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
-                    addVisibility += compensation * UnityEngine.Random.Range(0.25f, 1f); // 0.25x~1x of extra capped at 100m
+                    EFT.InventoryLogic.SightComponent sightMod = __instance.Owner?.GetPlayer?.ProceduralWeaponAnimation?.CurrentAimingMod;
+                    if (sightMod != null)
+                    {
+                        var scope = ThatsLitCompat.FindScope(sightMod);
+                        if (scope?.thermal != null)
+                        {
+                            thermalActive = true;
+                            thermalRange = scope.thermal.effectiveDistance;
+                        }
+                        else if (scope?.nightVision != null)
+                            nvgActive = true;
+                    }
                 }
-                if (isNearest && player.DebugInfo != null)
-                    player.DebugInfo.lastDisCompNVG = compensation;
+
+                // Compensate from the effective (SAIN-scaled) distance, not the raw LookSensor distance: otherwise SAIN's scaling
+                // is counted twice, and SAIN's +1000 "always visible" naturally yields compensation <= 0 here.
+                float originalDist = effectiveDist;
+                if (thermalActive)
+                {
+                    float compensation = thermalRange - originalDist;
+                    if (compensation > 0) addVisibility += UnityEngine.Random.Range(0.5f, 1f) * compensation * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
+                    if (isNearest && player.DebugInfo != null)
+                        player.DebugInfo.lastDisCompThermal = compensation;
+                }
+                else if (look != null && player.PlayerLitScoreProfile?.HasFreshScore() == true)
+                {
+                    FrameStats frame0 = player.PlayerLitScoreProfile.frame0;
+                    if (nvgActive && frame0.ambienceScore < 0) // Base + Sun/Moon < 0
+                    {
+                        float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
+                        float scale;
+                        if (player.LightAndLaserState.IRLight)
+                            scale = 3.5f;
+                        else if (player.LightAndLaserState.IRLaser)
+                            scale = 3f;
+                        else
+                            scale = 2.5f;
+                        scale = Mathf.Lerp(1, scale, Mathf.Clamp01(frame0.ambienceScore / -1f)); // The darker the ambience, the more effective the NVG is
+
+                        float nvgVis = Mathf.Max(
+                            player.PlayerLitScoreProfile.litScoreFactor,
+                            (player.LightAndLaserState.IRLight || player.LightAndLaserState.IRLaser) ? 1f : 0.35f);
+
+                        float compensation = look.MIDDLE_DIST - originalDist;
+                        if (compensation > 0)
+                        {
+                            compensation *= 1f - fogFactor;
+                            compensation *= scale;
+                            compensation *= nvgVis * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
+                            compensation = Mathf.Min(compensation, 100f);
+                            addVisibility += compensation * UnityEngine.Random.Range(0.25f, 1f); // 0.25x~1x of extra capped at 100m
+                        }
+                        if (isNearest && player.DebugInfo != null)
+                            player.DebugInfo.lastDisCompNVG = compensation;
+                    }
+                    else if (!nvgActive && frame0.ambienceScore > 0) // Base + Sun/Moon > 0
+                    {
+                        float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
+                        float compensation = look.MIDDLE_DIST - originalDist;
+                        if (compensation > 0)
+                        {
+                            compensation *= 1f - fogFactor;
+                            compensation *= (1f + frame0.ambienceScore / 5f) * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
+                            addVisibility += compensation * UnityEngine.Random.Range(0.2f, 1f);
+                        }
+                        if (isNearest && player.DebugInfo != null)
+                            player.DebugInfo.lastDisCompDay = compensation;
+                    }
+                    else if (!nvgActive)
+                    {
+                        float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
+                        float litDiff = frame0.multiFrameLitScore - frame0.baseAmbienceScore; // The visibility provided by sun/moon + lightings
+                        litDiff = Mathf.InverseLerp(0, 2, litDiff);
+                        litDiff *= 1f - fogFactor;
+
+                        float compensation = look.MIDDLE_DIST - originalDist;
+                        if (compensation > 0)
+                        {
+                            compensation *= litDiff * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
+                            addVisibility += compensation;
+                        }
+                        if (isNearest && player.DebugInfo != null)
+                            player.DebugInfo.lastDisComp = compensation;
+                    }
+                }
+
+                if (addVisibility > 0f && !float.IsNaN(addVisibility) && !float.IsInfinity(addVisibility))
+                    __result += addVisibility;
             }
-            else if (!nvgActive && frame0.ambienceScore > 0) // Base + Sun/Moon > 0
+            finally
             {
-                float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
-                float compensation = __instance.Owner.Settings.FileSettings.Look.MIDDLE_DIST - originalDist;
-                if (compensation > 0)
-                {
-                    compensation *= 1f - fogFactor;
-                    compensation *= (1f + frame0.ambienceScore / 5f) * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
-                    addVisibility += compensation * UnityEngine.Random.Range(0.2f, 1f);
-                }
-                if (isNearest && player.DebugInfo != null)
-                    player.DebugInfo.lastDisCompDay = compensation;
+                ThatsLitPlugin.swExtraVisDis.Stop();
             }
-            else if (!nvgActive)
-            {
-                float fogFactor = Mathf.InverseLerp(0f, 0.35f, EFT.Weather.WeatherController.Instance?.WeatherCurve?.Fog ?? 0f);
-                float litDiff = frame0.multiFrameLitScore - frame0.baseAmbienceScore; // The visibility provided by sun/moon + lightings
-                litDiff = Mathf.InverseLerp(0, 2, litDiff);
-                litDiff *= 1f - fogFactor;
-
-                float compensation = __instance.Owner.Settings.FileSettings.Look.MIDDLE_DIST - originalDist;
-                if (compensation > 0)
-                {
-                    compensation *= litDiff * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
-                    addVisibility += compensation;
-                }
-                if (isNearest && player.DebugInfo != null)
-                    player.DebugInfo.lastDisComp = compensation;
-            }
-
-            if (addVisibility > 0f && !float.IsNaN(addVisibility) && !float.IsInfinity(addVisibility))
-                __result += addVisibility;
-
-            ThatsLitPlugin.swExtraVisDis.Stop();
         }
     }
 }

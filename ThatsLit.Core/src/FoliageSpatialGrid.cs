@@ -26,6 +26,8 @@ namespace ThatsLit
         private const int MaxOversizedEntries = 64;
         private const int MaxQueryCellsPerAxis = 8;
         private const float MaxSafeCoord = 50000.0f;
+        private const int MaxUniqueCells = 1 << 18;
+        private const int MaxTableSize = 1 << 19;
 
         private struct BroadphaseEntry
         {
@@ -36,7 +38,6 @@ namespace ThatsLit
 
         private readonly int _layerMask;
         private readonly BroadphaseEntry[] _entries;
-        private readonly int[] _visitStamps;
         private readonly long[] _bucketKeys;
         private readonly int[] _bucketStarts;
         private readonly int[] _bucketCounts;
@@ -44,7 +45,6 @@ namespace ThatsLit
         private readonly int[] _cellEntries;
         private readonly int[] _oversizedEntries;
         private readonly float _worldMinX, _worldMaxX, _worldMinZ, _worldMaxZ;
-        private int _queryStamp;
 
         public int EntryCount => _entries.Length;
         public int CellCount { get; }
@@ -62,7 +62,6 @@ namespace ThatsLit
         {
             _layerMask = layerMask;
             _entries = entries;
-            _visitStamps = new int[entries.Length];
             _bucketKeys = bucketKeys;
             _bucketStarts = bucketStarts;
             _bucketCounts = bucketCounts;
@@ -107,7 +106,8 @@ namespace ThatsLit
                 if (go.transform.root.gameObject.layer == 8) continue;
 
                 // If any non-player dynamic (Rigidbody) collider exists on foliageLayerMask, fall back cleanly to PhysX.
-                if (c.attachedRigidbody != null)
+                // Check both attachedRigidbody and parent hierarchy so inactive dynamic colliders are also caught.
+                if (c.attachedRigidbody != null || HasRigidbodyInParentHierarchy(go.transform))
                     return null;
 
                 // Vanilla UpdateFoliageScore skips TerrainCollider when scoring; it cannot contribute score on its own.
@@ -165,6 +165,8 @@ namespace ThatsLit
                         long key = PackCellKey(cx, cz);
                         if (!cellMap.TryGetValue(key, out List<int> list))
                         {
+                            if (cellMap.Count >= MaxUniqueCells)
+                                return null;
                             list = new List<int>(4);
                             cellMap[key] = list;
                         }
@@ -177,9 +179,11 @@ namespace ThatsLit
                 return null;
 
             int uniqueCells = cellMap.Count;
+            if (uniqueCells > MaxUniqueCells)
+                return null;
             int tableSize = 16;
             int minTableSize = Math.Max(16, uniqueCells * 2);
-            while (tableSize < minTableSize && tableSize < (1 << 24))
+            while (tableSize < minTableSize && tableSize < MaxTableSize)
                 tableSize <<= 1;
             if (uniqueCells >= tableSize)
                 return null;
@@ -223,6 +227,18 @@ namespace ThatsLit
                 oversizedList.ToArray(),
                 uniqueCells,
                 worldMinX, worldMaxX, worldMinZ, worldMaxZ);
+        }
+
+        private static bool HasRigidbodyInParentHierarchy(Transform transform)
+        {
+            Transform current = transform;
+            while (current != null)
+            {
+                if (current.GetComponent<Rigidbody>() != null)
+                    return true;
+                current = current.parent;
+            }
+            return false;
         }
 
         /// <summary>
@@ -308,9 +324,10 @@ namespace ThatsLit
         }
 
         /// <summary>
-        /// Returns true if any active indexed foliage collider's conservative 3D AABB intersects
-        /// the sphere (center, radius), or if query parameters exceed safe bounds (fail-safe).
-        /// Returning false guarantees that no indexed static foliage collider can intersect the sphere.
+        /// Stateless, read-only query that returns true if any active indexed foliage collider's
+        /// conservative 3D AABB intersects the sphere (center, radius), or if query parameters exceed
+        /// safe bounds (fail-safe). Returning false guarantees that no indexed static foliage collider
+        /// can intersect the sphere.
         /// </summary>
         internal bool HasPotentialOverlap(Vector3 center, float radius)
         {
@@ -342,16 +359,6 @@ namespace ThatsLit
                 return true; // Fail-safe to PhysX if radius covers an unexpectedly wide cell span
             }
 
-            if (_queryStamp == int.MaxValue)
-            {
-                Array.Clear(_visitStamps, 0, _visitStamps.Length);
-                _queryStamp = 1;
-            }
-            else
-            {
-                _queryStamp++;
-            }
-            int stamp = _queryStamp;
             float radiusSq = radius * radius;
             bool hitTriggers = Physics.queriesHitTriggers;
 
@@ -373,10 +380,6 @@ namespace ThatsLit
                             for (int i = start; i < end; i++)
                             {
                                 int entryIdx = _cellEntries[i];
-                                if (_visitStamps[entryIdx] == stamp)
-                                    continue;
-                                _visitStamps[entryIdx] = stamp;
-
                                 if (PotentiallyMatches(ref _entries[entryIdx], center, radiusSq, hitTriggers))
                                     return true;
                             }
@@ -390,10 +393,6 @@ namespace ThatsLit
             for (int i = 0; i < _oversizedEntries.Length; i++)
             {
                 int entryIdx = _oversizedEntries[i];
-                if (_visitStamps[entryIdx] == stamp)
-                    continue;
-                _visitStamps[entryIdx] = stamp;
-
                 if (PotentiallyMatches(ref _entries[entryIdx], center, radiusSq, hitTriggers))
                     return true;
             }

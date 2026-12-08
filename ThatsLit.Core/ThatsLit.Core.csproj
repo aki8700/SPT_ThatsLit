@@ -1,11 +1,11 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <AssemblyName>ThatsLit.Core</AssemblyName>
     <RootNamespace>ThatsLit</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Version>1.4100.3</Version>
+    <Version>1.4100.4</Version>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <ManagedAssembliesPath>$(EFTPath)\EscapeFromTarkov_Data\Managed</ManagedAssembliesPath>
     <BepInExPath>$(EFTPath)\BepInEx\core</BepInExPath>

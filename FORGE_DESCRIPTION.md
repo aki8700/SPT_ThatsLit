@@ -32,7 +32,7 @@ This is why **That's Lit** exists: **in SPT, we no longer play against human pla
 By default, **2 meters** are displayed in the top-left corner so you can learn the mechanics (both can be disabled in the **F12** menu):
 
 1. **Brightness Meter**: Shows how dark (left) or how bright (right) you currently are.
-2. **Factor Meter**: Squared brightness score — gives a rough idea of how strongly AIs are actually affected by your brightness.
+2. **Factor Meter**: Cubed brightness score — gives a rough idea of how strongly AIs are actually affected by your brightness.
 
 These meters are only a general indicator: in-raid, every bot is affected individually based on its position, angle, distance, gear, and line of sight. To immediately feel the effect, load into **Night Factory**, watch the meters as you move between light and shadow, or sit in darkness and watch bots walk past you.
 
@@ -93,7 +93,7 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 - AIs still hear you — especially with SAIN, noise will give you away even in pitch darkness.
 - Because vision checks happen per body part with added randomness, *head,eyes* deaths tend to occur less frequently as a side effect.
 - **That's Lit rarely conflicts with other mods**: it adjusts vision calculation values rather than replacing AI behavior trees.
-- **Maps**: All maps are supported. Brightness is automatically disabled on **Day Factory** and **The Lab** (bright everywhere, saving FPS).
+- **Maps**: The Brightness module is supported on hardcoded maps: **Customs**, **Woods**, **Shoreline**, **Interchange**, **Reserve**, **Lighthouse**, **Streets of Tarkov**, **Ground Zero**, and **Night Factory** (plus optional **Hideout** in Debug settings). Brightness is automatically disabled on **Day Factory**, **The Lab** (bright everywhere, saving FPS), and any unregistered map (such as **The Labyrinth** or custom maps), while other non-brightness modules still operate.
 
 ### SPT 4.1 Port & Performance
 
@@ -123,7 +123,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ### Installation & Fika
 
 #### Single-Player (Solo SPT 4.1.x)
-1. Download **`ThatsLit_1.4100.3_SPT4.1.zip`**.
+1. Download **`ThatsLit_1.4100.4_SPT4.1.zip`**.
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.
@@ -168,10 +168,7 @@ COMET's author reports no personal raid test of either pairing. The SAIN AI vs A
 
 #### SAIN (4.5.x) Tuning Tips
 - **Try one tier harder**: Because That's Lit slows bot recognition when you use darkness and concealment well, raising your SAIN preset by a tier (e.g., *I Like Pain* or *Death Wish*) gives a very rewarding PvP-like feel. **SAIN decides how dangerous bots are when they clearly see you; That's Lit decides how humanly blind they become when you use cover and shadows.**
-- **Night Vision Modifier**: If bots feel too blind at night, slightly increase SAIN's night vision modifier under `General -> Look -> Time Settings` (`+0.1` to `+0.2` at a time).
-
-![SAIN Time Settings](https://i.imgur.com/KxPdS1A.jpeg)
-
+- **Night Visibility Tuning**: Because That's Lit replaces SAIN's night sight delay for human players it samples (from 1.4100.3), adjust **That's Lit > 2. Darkness / Brightness > Darkness Impact Offset** (default `0.5`, range `0`–`1`) on the AI host rather than SAIN's `Night Vision Modifier` — lower it if bots feel too blind at night, or raise it if bots react too fast in the dark. (SAIN's `Night Vision Modifier` only affects AI targets and maps or players without That's Lit brightness.)
 - **Not Looking At Bot**: SAIN nerfs bots when you aren't facing them; consider adjusting or disabling this if stacking with That's Lit feels too forgiving.
 
 ![SAIN Not Looking At Bot](https://i.imgur.com/CnscljG.jpeg)
