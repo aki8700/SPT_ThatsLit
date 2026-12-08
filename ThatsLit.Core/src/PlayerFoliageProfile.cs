@@ -23,8 +23,20 @@ namespace ThatsLit
         {
             get
             {
-                if (Foliage != null && Foliage.Length > 0) return Foliage[0];
-                return null;
+                if (Foliage == null || FoliageCount <= 0 || Foliage.Length == 0)
+                    return null;
+
+                int count = FoliageCount < Foliage.Length ? FoliageCount : Foliage.Length;
+                if (IsFoliageSorted || count == 1)
+                    return Foliage[0];
+
+                FoliageInfo nearest = Foliage[0];
+                for (int i = 1; i < count; i++)
+                {
+                    if (Foliage[i].CompareTo(nearest) < 0)
+                        nearest = Foliage[i];
+                }
+                return nearest;
             }
         }
     }

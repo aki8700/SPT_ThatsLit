@@ -1,6 +1,6 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,13 +42,13 @@ namespace ThatsLit
         }
 
         private static CompatSnapshot _snapshot = new CompatSnapshot(
-            new Dictionary<string, ScopeTemplate>(),
-            new Dictionary<string, Scope>(),
-            new Dictionary<string, GoggleTemplate>(),
-            new Dictionary<string, Goggle>(),
-            new Dictionary<string, DeviceTemplate>(),
-            new Dictionary<string, Device>(),
-            new Dictionary<string, Device>());
+            new Dictionary<string, ScopeTemplate>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, Scope>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, GoggleTemplate>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, Goggle>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, DeviceTemplate>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase));
 
         public static Dictionary<string, ScopeTemplate> ScopeTemplates    => Volatile.Read(ref _snapshot).ScopeTemplates;
         public static Dictionary<string, Scope> Scopes                    => Volatile.Read(ref _snapshot).Scopes;
@@ -61,7 +61,7 @@ namespace ThatsLit
 
         // Item category the game uses for night vision and thermal scopes.
         private const string SpecialScopeParentId = "55818aeb4bdc2ddc698b456a";
-        private static readonly HashSet<string> reportedUnlisted = new HashSet<string>();
+        private static readonly ConcurrentDictionary<string, byte> reportedUnlisted = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Goggles without an entry get a generic vanilla template chosen by the game's own mask type.
@@ -69,14 +69,27 @@ namespace ThatsLit
         internal static GoggleTemplate FindGoggle (NightVisionComponent goggle)
         {
             Item item = goggle?.Item;
-            if (item == null) return null;
-            if (Goggles.TryGetValue(item.StringTemplateId, out var listed) && listed?.TemplateInstance != null)
-                return listed.TemplateInstance;
+            if (item == null || string.IsNullOrEmpty(item.StringTemplateId)) return null;
 
-            bool thermal = goggle.Template?.Mask == NightVisionComponent.EMask.Thermal;
-            string fallback = thermal ? "vanilla_thermal_t7" : "vanilla_nv_goggles";
+            var snap = Volatile.Read(ref _snapshot);
+            if (snap.Goggles.TryGetValue(item.StringTemplateId, out var listed))
+            {
+                var resolved = listed?.ResolveTemplate(snap.GoggleTemplates);
+                if (resolved != null) return resolved;
+            }
+
+            if (goggle.Template == null) return null;
+
+            string fallback = goggle.Template.Mask switch
+            {
+                NightVisionComponent.EMask.Thermal => "vanilla_thermal_t7",
+                NightVisionComponent.EMask.Anvis => "vanilla_nv_gpnvg",
+                NightVisionComponent.EMask.OldMonocular => "vanilla_nv_monocular",
+                NightVisionComponent.EMask.Binocular => "vanilla_nv_goggles",
+                _ => "vanilla_nv_goggles"
+            };
             ReportUnlisted(item, $"goggles, using {fallback}");
-            GoggleTemplates.TryGetValue(fallback, out var template);
+            snap.GoggleTemplates.TryGetValue(fallback, out var template);
             return template;
         }
 
@@ -86,22 +99,71 @@ namespace ThatsLit
         internal static ScopeTemplate FindScope (SightComponent sight)
         {
             Item item = sight?.Item;
-            if (item == null) return null;
-            if (Scopes.TryGetValue(item.StringTemplateId, out var listed))
-                return listed?.TemplateInstance;
+            if (item == null || string.IsNullOrEmpty(item.StringTemplateId)) return null;
 
-            if (item.Template.ParentId == SpecialScopeParentId)
+            var snap = Volatile.Read(ref _snapshot);
+            if (snap.Scopes.TryGetValue(item.StringTemplateId, out var listed))
+                return listed?.ResolveTemplate(snap.ScopeTemplates);
+
+            if (item.Template?.ParentId == SpecialScopeParentId)
                 ReportUnlisted(item, "special scope, no night vision or thermal effect");
             return null;
         }
 
         /// <summary>
-        /// Logs each unlisted item once per game session. Main thread only.
+        /// Logs each unlisted item once per compat snapshot. Thread-safe.
         /// </summary>
         internal static void ReportUnlisted (Item item, string detail)
         {
-            if (reportedUnlisted.Add(item.StringTemplateId))
-                Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.Template._name} ({item.StringTemplateId}): {detail}.");
+            if (item == null || string.IsNullOrEmpty(item.StringTemplateId)) return;
+            if (reportedUnlisted.TryAdd(item.StringTemplateId, 0))
+                Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.Template?._name ?? "unknown"} ({item.StringTemplateId}): {detail}.");
+        }
+
+        private static IEnumerable<string> EnumerateCompatFilesSafe(string rootDir)
+        {
+            if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir))
+                yield break;
+
+            var dirs = new Stack<string>();
+            dirs.Push(rootDir);
+
+            while (dirs.Count > 0)
+            {
+                string currentDir = dirs.Pop();
+
+                string[] files = null;
+                try
+                {
+                    files = Directory.GetFiles(currentDir, "*thatslitcompat.json", SearchOption.TopDirectoryOnly);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning($"[That's Lit] Failed to enumerate compat files in { currentDir }: { ex.Message }");
+                }
+
+                if (files != null)
+                {
+                    for (int i = 0; i < files.Length; i++)
+                        yield return files[i];
+                }
+
+                string[] subDirs = null;
+                try
+                {
+                    subDirs = Directory.GetDirectories(currentDir);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning($"[That's Lit] Failed to enumerate subdirectories in { currentDir }: { ex.Message }");
+                }
+
+                if (subDirs != null)
+                {
+                    for (int i = 0; i < subDirs.Length; i++)
+                        dirs.Push(subDirs[i]);
+                }
+            }
         }
 
         private static readonly object loadLock = new object();
@@ -113,17 +175,16 @@ namespace ThatsLit
                 if (running != null && !running.IsCompleted) return running;
 
                 var task = Task.Run(() => {
-                    var scopeTemplates   = new Dictionary<string, ScopeTemplate>();
-                    var scopes           = new Dictionary<string, Scope>();
-                    var goggleTemplates  = new Dictionary<string, GoggleTemplate>();
-                    var goggles          = new Dictionary<string, Goggle>();
-                    var deviceTemplates  = new Dictionary<string, DeviceTemplate>();
-                    var devices          = new Dictionary<string, Device>();
-                    var extraDevices     = new Dictionary<string, Device>();
+                    var scopeTemplates   = new Dictionary<string, ScopeTemplate>(StringComparer.OrdinalIgnoreCase);
+                    var scopes           = new Dictionary<string, Scope>(StringComparer.OrdinalIgnoreCase);
+                    var goggleTemplates  = new Dictionary<string, GoggleTemplate>(StringComparer.OrdinalIgnoreCase);
+                    var goggles          = new Dictionary<string, Goggle>(StringComparer.OrdinalIgnoreCase);
+                    var deviceTemplates  = new Dictionary<string, DeviceTemplate>(StringComparer.OrdinalIgnoreCase);
+                    var devices          = new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase);
+                    var extraDevices     = new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase);
 
                     List<CompatFile> loaded = new List<CompatFile>();
-                    IEnumerable<string> paths = Directory.EnumerateFiles(BepInEx.Paths.PluginPath, "**thatslitcompat.json", SearchOption.AllDirectories);
-                    foreach (var path in paths)
+                    foreach (var path in EnumerateCompatFilesSafe(BepInEx.Paths.PluginPath))
                     {
                         CompatFile file;
                         try
@@ -132,24 +193,18 @@ namespace ThatsLit
                         }
                         catch (Exception ex)
                         {
-                            var message = $"[That's Lit] Failed to load thatslitcompat file: { path } ({ ex.Message })";
-                            Utility.SafeWarningNotification(message);
-                            Logger.LogWarning(message);
+                            Logger.LogWarning($"[That's Lit] Failed to load thatslitcompat file: { path } ({ ex.Message })");
                             continue;
                         }
 
                         if (file == null)
                         {
-                            var message = $"[That's Lit] Invalid thatslitcompat file: { path }";
-                            Utility.SafeWarningNotification(message);
-                            Logger.LogWarning(message);
+                            Logger.LogWarning($"[That's Lit] Invalid thatslitcompat file: { path }");
                             continue;
                         }
                         if (file.protocol < MIN_COMPATIBLE_PROTOCOL)
                         {
-                            var message = $"[That's Lit] Incompatible outdated thatslitcompat file: { path }, minimum compatible protocol: { MIN_COMPATIBLE_PROTOCOL }";
-                            Utility.SafeWarningNotification(message);
-                            Logger.LogWarning(message);
+                            Logger.LogWarning($"[That's Lit] Incompatible outdated thatslitcompat file: { path }, minimum compatible protocol: { MIN_COMPATIBLE_PROTOCOL }");
                             continue;
                         }
                         file.FilePath = path;
@@ -203,7 +258,12 @@ namespace ThatsLit
                         foreach (var c in f.scopes)
                         {
                             if (c == null || string.IsNullOrEmpty(c.id)) continue;
-                            c.ResolveTemplate(scopeTemplates);
+                            var templateInstance = c.ResolveTemplate(scopeTemplates);
+                            if (templateInstance == null)
+                            {
+                                Logger.LogError($"[That's Lit] Scope: { c.id } template is invalid: { c.template }");
+                                continue;
+                            }
                             scopes[c.id] = c;
                             if (ThatsLitPlugin.DebugCompat.Value)
                                 Logger.LogWarning($"[That's Lit Debug] Scope: { c.id }");
@@ -213,7 +273,12 @@ namespace ThatsLit
                         foreach (var c in f.goggles)
                         {
                             if (c == null || string.IsNullOrEmpty(c.id)) continue;
-                            c.ResolveTemplate(goggleTemplates);
+                            var templateInstance = c.ResolveTemplate(goggleTemplates);
+                            if (templateInstance == null)
+                            {
+                                Logger.LogError($"[That's Lit] Goggle: { c.id } template is invalid: { c.template }");
+                                continue;
+                            }
                             goggles[c.id] = c;
                             if (ThatsLitPlugin.DebugCompat.Value)
                                 Logger.LogWarning($"[That's Lit Debug] Goggle: { c.id }");
@@ -269,6 +334,7 @@ namespace ThatsLit
                         deviceTemplates,
                         devices,
                         extraDevices));
+                    reportedUnlisted.Clear();
                 }).ContinueWith(t => {
                     if (t.IsFaulted && t.Exception != null) Logger.LogError(t.Exception.Flatten());
                 });
@@ -286,7 +352,7 @@ namespace ThatsLit
             private DeviceTemplate templateInstance;
             internal DeviceTemplate ResolveTemplate(Dictionary<string, DeviceTemplate> templates)
             {
-                if (templateInstance == null && !string.IsNullOrEmpty(template))
+                if (templateInstance == null && !string.IsNullOrEmpty(template) && templates != null)
                 {
                     templates.TryGetValue(template, out templateInstance);
                 }
@@ -318,7 +384,7 @@ namespace ThatsLit
             private GoggleTemplate templateInstance;
             internal GoggleTemplate ResolveTemplate(Dictionary<string, GoggleTemplate> templates)
             {
-                if (templateInstance == null && !string.IsNullOrEmpty(template))
+                if (templateInstance == null && !string.IsNullOrEmpty(template) && templates != null)
                 {
                     templates.TryGetValue(template, out templateInstance);
                 }
@@ -393,7 +459,7 @@ namespace ThatsLit
             private ScopeTemplate templateInstance;
             internal ScopeTemplate ResolveTemplate(Dictionary<string, ScopeTemplate> templates)
             {
-                if (templateInstance == null && !string.IsNullOrEmpty(template))
+                if (templateInstance == null && !string.IsNullOrEmpty(template) && templates != null)
                 {
                     templates.TryGetValue(template, out templateInstance);
                 }
