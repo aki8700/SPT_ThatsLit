@@ -49,6 +49,7 @@ namespace ThatsLit
             WildSpawnType.ravangeZryachiyEvent => BotImpactType.BOSS,
             WildSpawnType.peacefullZryachiyEvent => BotImpactType.BOSS,
             WildSpawnType.bossKolontay => BotImpactType.BOSS,
+            WildSpawnType.bossPartisan => BotImpactType.BOSS,
             WildSpawnType.arenaFighter => BotImpactType.FOLLOWER,
             WildSpawnType.arenaFighterEvent => BotImpactType.FOLLOWER,
             WildSpawnType.followerGluharScout => BotImpactType.FOLLOWER,
@@ -300,7 +301,7 @@ namespace ThatsLit
                 ThatsLitCompat.ReportUnlisted(it, "light or laser, not counted as switched on");
                 return;
             }
-            var mode = GetDeviceMode(it.StringTemplateId, compat, light.SelectedMode);
+            var mode = GetDeviceMode(it.StringTemplateId, it.Template?._name, compat, light.SelectedMode);
             result = ThatsLitCompat.DeviceMode.MergeMax(result, mode);
         }
 
@@ -462,7 +463,7 @@ namespace ThatsLit
 
             return (mode, modeSub);
         }
-        static ThatsLitCompat.DeviceMode GetDeviceMode(string itemTemplateId, ThatsLitCompat.Device compat, int selectedMode)
+        static ThatsLitCompat.DeviceMode GetDeviceMode(string itemTemplateId, string itemName, ThatsLitCompat.Device compat, int selectedMode)
         {
             if (compat == null) return default;
 
@@ -471,10 +472,19 @@ namespace ThatsLit
             {
                 if (ThatsLitPlayer.IsDebugSampleFrame)
                 {
-                    string message = $"[That's Lit] Unknown device or mode: {itemTemplateId} {Singleton<ItemFactory>.Instance?.GetPresetItem(itemTemplateId)?.Name} mode {selectedMode}";
+                    string message = $"[That's Lit] Unknown device or mode: {itemTemplateId} {itemName ?? "unknown"} mode {selectedMode}";
                     Utility.SafeWarningNotification(message);
                     Logger.LogWarning(message);
-                    EFT.UI.ConsoleScreen.Log(message);
+                    if (!ThatsLitPlugin.IsBatchMode)
+                    {
+                        try
+                        {
+                            EFT.UI.ConsoleScreen.Log(message);
+                        }
+                        catch (Exception)
+                        {
+                        }
+                    }
                 }
                 return default;
             }
