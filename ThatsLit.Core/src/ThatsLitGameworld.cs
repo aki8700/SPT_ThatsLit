@@ -1,4 +1,4 @@
-﻿using Comfort.Common;
+using Comfort.Common;
 using EFT;
 using ThatsLit.Helpers;
 using System;
@@ -41,10 +41,7 @@ namespace ThatsLit
 
         internal void TrySetupPlayer (Player player)
         {
-            if (ThatsLitAPI.ShouldSetupPlayer != null && ThatsLitAPI.ShouldSetupPlayer.Invoke(player) == false)
-            {
-                return;
-            }
+            if (!ThatsLitAPI.InvokeShouldSetupPlayer(player)) return;
             var tlp = player.gameObject.AddComponent<ThatsLitPlayer>();
             AllThatsLitPlayers.Add(player, tlp);
             tlp.Player = player;
@@ -59,10 +56,12 @@ namespace ThatsLit
         {
             try
             {
-            
-                foreach (var p in AllThatsLitPlayers.ToArray())
+                if (AllThatsLitPlayers != null)
                 {
-                    ComponentHelpers.DestroyComponent(p.Value);
+                    foreach (var p in AllThatsLitPlayers.ToArray())
+                    {
+                        ComponentHelpers.DestroyComponent(p.Value);
+                    }
                 }
             }
             catch
@@ -71,6 +70,13 @@ namespace ThatsLit
             }
 
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            AllThatsLitPlayers?.Clear();
+            MainThatsLitPlayer = null;
+            ScoreCalculator = null;
+            activeRaidSettings = null;
+            singleIdThrottlers?.Clear();
+            doubleIdThrottlers?.Clear();
             _foliageSpatialGrid = null;
             _foliageGridAttempted = false;
             _foliageInstanceNames.Clear();
@@ -108,12 +114,13 @@ namespace ThatsLit
 
         void Awake ()
         {
-            foliageLayerMask = 1 << LayerMask.NameToLayer("Foliage") | 1 << LayerMask.NameToLayer("Grass") | 1 << LayerMask.NameToLayer("PlayerSpiritAura");
+            foliageLayerMask = LayerMask.GetMask("Foliage", "Grass", "PlayerSpiritAura");
             singleIdThrottlers = new();
             doubleIdThrottlers = new();
 
             Singleton<ThatsLitGameworld>.Instance = this;
             SceneManager.sceneLoaded += OnSceneLoaded;
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
 
             // EFT 40743: no "No session!" throw. Headless/Fika may not expose a full client session here.
             TarkovApplication app = null;
@@ -125,64 +132,75 @@ namespace ThatsLit
             LocationId = isHideout ? null : (!string.IsNullOrEmpty(gameWorld?.LocationId) ? gameWorld.LocationId : activeRaidSettings?.LocationId);
             if (string.IsNullOrEmpty(LocationId)) LocationId = null;
 
-            switch (LocationId)
+            if (isHideout)
             {
-                case "factory4_night":
-                case "factory4_day":
-                case "laboratory":
-                case null:
-                    foliageUnavailable = true;
-                    terrainDetailsUnavailable = true;
-                    break;
-                default:
-                    foliageUnavailable = false;
-                    terrainDetailsUnavailable = false;
-                    break;
+                foliageUnavailable = true;
+                terrainDetailsUnavailable = true;
+            }
+            else
+            {
+                switch (LocationId)
+                {
+                    case "factory4_night":
+                    case "factory4_day":
+                    case "laboratory":
+                        foliageUnavailable = true;
+                        terrainDetailsUnavailable = true;
+                        break;
+                    default:
+                        foliageUnavailable = false;
+                        terrainDetailsUnavailable = false;
+                        break;
+                }
             }
 
             AllThatsLitPlayers = new Dictionary<IPlayer, ThatsLitPlayer>();
 
-            switch (LocationId)
+            if (isHideout)
             {
-                case "Lighthouse":
-                    if (ThatsLitPlugin.EnableLighthouse.Value) ScoreCalculator = new LighthouseScoreCalculator();
-                    break;
-                case "Woods":
-                    if (ThatsLitPlugin.EnableWoods.Value) ScoreCalculator = new WoodsScoreCalculator();
-                    break;
-                case "factory4_night":
-                    if (ThatsLitPlugin.EnableFactoryNight.Value) ScoreCalculator = new NightFactoryScoreCalculator();
-                    break;
-                case "factory4_day":
-                    ScoreCalculator = null;
-                    break;
-                case "bigmap": // Customs
-                    if (ThatsLitPlugin.EnableCustoms.Value) ScoreCalculator = new CustomsScoreCalculator();
-                    break;
-                case "RezervBase": // Reserve
-                    if (ThatsLitPlugin.EnableReserve.Value) ScoreCalculator = new ReserveScoreCalculator();
-                    break;
-                case "Interchange":
-                    if (ThatsLitPlugin.EnableInterchange.Value) ScoreCalculator = new InterchangeScoreCalculator();
-                    break;
-                case "TarkovStreets":
-                    if (ThatsLitPlugin.EnableStreets.Value) ScoreCalculator = new StreetsScoreCalculator();
-                    break;
-                case "Sandbox":
-                case "Sandbox_high":
-                    if (ThatsLitPlugin.EnableGroundZero.Value) ScoreCalculator = new GroundZeroScoreCalculator();
-                    break;
-                case "Shoreline":
-                    if (ThatsLitPlugin.EnableShoreline.Value) ScoreCalculator = new ShorelineScoreCalculator();
-                    break;
-                case "laboratory":
-                    // if (ThatsLitPlugin.EnableLab.Value) ScoreCalculator = new LabScoreCalculator();
-                    break;
-                case null:
-                    if (ThatsLitPlugin.EnableHideout.Value) ScoreCalculator = new HideoutScoreCalculator();
-                    break;
-                default:
-                    break;
+                if (ThatsLitPlugin.EnableHideout.Value) ScoreCalculator = new HideoutScoreCalculator();
+            }
+            else
+            {
+                switch (LocationId)
+                {
+                    case "Lighthouse":
+                        if (ThatsLitPlugin.EnableLighthouse.Value) ScoreCalculator = new LighthouseScoreCalculator();
+                        break;
+                    case "Woods":
+                        if (ThatsLitPlugin.EnableWoods.Value) ScoreCalculator = new WoodsScoreCalculator();
+                        break;
+                    case "factory4_night":
+                        if (ThatsLitPlugin.EnableFactoryNight.Value) ScoreCalculator = new NightFactoryScoreCalculator();
+                        break;
+                    case "factory4_day":
+                        ScoreCalculator = null;
+                        break;
+                    case "bigmap": // Customs
+                        if (ThatsLitPlugin.EnableCustoms.Value) ScoreCalculator = new CustomsScoreCalculator();
+                        break;
+                    case "RezervBase": // Reserve
+                        if (ThatsLitPlugin.EnableReserve.Value) ScoreCalculator = new ReserveScoreCalculator();
+                        break;
+                    case "Interchange":
+                        if (ThatsLitPlugin.EnableInterchange.Value) ScoreCalculator = new InterchangeScoreCalculator();
+                        break;
+                    case "TarkovStreets":
+                        if (ThatsLitPlugin.EnableStreets.Value) ScoreCalculator = new StreetsScoreCalculator();
+                        break;
+                    case "Sandbox":
+                    case "Sandbox_high":
+                        if (ThatsLitPlugin.EnableGroundZero.Value) ScoreCalculator = new GroundZeroScoreCalculator();
+                        break;
+                    case "Shoreline":
+                        if (ThatsLitPlugin.EnableShoreline.Value) ScoreCalculator = new ShorelineScoreCalculator();
+                        break;
+                    case "laboratory":
+                        // if (ThatsLitPlugin.EnableLab.Value) ScoreCalculator = new LabScoreCalculator();
+                        break;
+                    default:
+                        break;
+                }
             }
 
             ThatsLitAPI.OnGameWorldSetup?.Invoke(this);
@@ -208,6 +226,13 @@ namespace ThatsLit
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             // Additive map subscenes can add static foliage colliders after initial scan; invalidate so next query rebuilds.
+            _foliageSpatialGrid = null;
+            _foliageGridAttempted = false;
+        }
+
+        private void OnSceneUnloaded(Scene scene)
+        {
+            // Additive map subscenes can remove static foliage colliders; invalidate so next query rebuilds.
             _foliageSpatialGrid = null;
             _foliageGridAttempted = false;
         }
@@ -385,7 +410,7 @@ namespace ThatsLit
 
         /// <summary>
         /// The 18 <see cref="PlayerTerrainDetailsProfile.detailScoreCache"/> buckets that <see cref="CalculateDetailScore"/> can resolve to
-        /// (bucket 0 is the unscaled/scaled center used only by <see cref="CalculateCenterDetailScore"/>, bucket 10 is unused).
+        /// (bucket 0 is the unscaled center used only by <see cref="CalculateCenterDetailScore"/>, bucket 10 is unused).
         /// This order is the wire order of That's Lit Sync's TerrainScorePacket.
         /// </summary>
         internal static readonly int[] ActiveTerrainBuckets = { 5, 15, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19 };
@@ -393,8 +418,7 @@ namespace ThatsLit
         /// <summary>Remote (proxy) bucket scores older than this read as zero concealment (fail-open).</summary>
         internal const float TerrainProxyMaxAge = 3.5f;
 
-        // Per-bucket 5x5 cell index sequences and scaling. Built once from the exact same index formulas that the
-        // former yield-return iterator helpers used, so the visiting order (and thus float summation order) is unchanged.
+        // Per-bucket 5x5 cell index sequences and scaling (+x = East, +y = North, player center = (2, 2)).
         static readonly int[][] bucketCells = BuildBucketCells();
         static readonly float[] bucketScaling = BuildBucketScaling();
 
@@ -403,15 +427,15 @@ namespace ThatsLit
             var t = new int[20][];
             t[5] = Index3x3In5x5(0, 0);   // IterateDetailIndex3x3 (no direction / looking down from afar)
             t[15] = Index3x3In5x5(0, 0);  // IterateDetailIndex3x3 (looking down, < 10m, scaled 4/9)
-            // Very close (< 10m) and looking slightly down (-20 ~ -10 deg)
+            // Very close (< 10m) and looking slightly down (-20 ~ -10 deg); +x = E, +y = N
             t[10 + 8] = IndexCrossShape3x3In5x5Center(horizontal: true, N: true); // IterateDetailIndex2x3InversedTN
-            t[10 + 9] = Index2x2In5x5(2, 1);                                       // IterateDetailIndex2x2NE
-            t[10 + 6] = IndexCrossShape3x3In5x5Center(vertical: true, W: true);    // IterateDetailIndex2x3InversedTE (sic: original uses W)
-            t[10 + 3] = Index2x2In5x5(2, 2);                                       // IterateDetailIndex2x2SE
+            t[10 + 9] = Index2x2In5x5(2, 2);                                       // IterateDetailIndex2x2NE
+            t[10 + 6] = IndexCrossShape3x3In5x5Center(vertical: true, E: true);    // IterateDetailIndex2x3InversedTE
+            t[10 + 3] = Index2x2In5x5(2, 1);                                       // IterateDetailIndex2x2SE
             t[10 + 2] = IndexCrossShape3x3In5x5Center(horizontal: true, S: true);  // IterateDetailIndex2x3InversedTS
-            t[10 + 1] = Index2x2In5x5(1, 2);                                       // IterateDetailIndex2x2SW
+            t[10 + 1] = Index2x2In5x5(1, 1);                                       // IterateDetailIndex2x2SW
             t[10 + 4] = IndexCrossShape3x3In5x5Center(vertical: true, W: true);    // IterateDetailIndex2x3InversedTW
-            t[10 + 7] = Index2x2In5x5(1, 1);                                       // IterateDetailIndex2x2NW
+            t[10 + 7] = Index2x2In5x5(1, 2);                                       // IterateDetailIndex2x2NW
             // Regular
             t[8] = Index3x3In5x5(0, 1);   // N
             t[9] = Index3x3In5x5(1, 1);   // NE
@@ -453,7 +477,7 @@ namespace ThatsLit
             };
         }
 
-        /// xOffset and yOffset decides the LT corner of the 2x2
+        /// xOffset and yOffset decides the SW corner (min x, min y) of the 2x2
         static int[] Index2x2In5x5(int xOffset, int yOffset)
         {
             if (xOffset > 3 || yOffset > 3) throw new Exception("[That's Lit] Terrain detail grid access out of Bound");
@@ -471,7 +495,7 @@ namespace ThatsLit
         {
             var list = new List<int>(5);
             // 5 * 1 + 1;
-            if (vertical || N) list.Add(5 * 1 + 2);
+            if (vertical || S) list.Add(5 * 1 + 2);
             // 5 * 1 + 3;
 
             if (horizontal || W) list.Add(5 * 2 + 1);
@@ -479,15 +503,15 @@ namespace ThatsLit
             if (horizontal || E) list.Add(5 * 2 + 3);
 
             // 5 * 3 + 1;
-            if (vertical || S) list.Add(5 * 3 + 2);
+            if (vertical || N) list.Add(5 * 3 + 2);
             // 5 * 3 + 3;
             return list.ToArray();
         }
 
         /// <summary>
         /// Resolve the detailScoreCache bucket for the specified enemy dir, dis, vertical vision angle.
-        /// Identical branching to the original CalculateDetailScore. Returns -1 only for NaN input in the close range
-        /// (the original then iterated a null enumerable and threw NullReferenceException).
+        /// Uses clockwise-positive bearing from North (+Z): N=0, E=+90, S=±180, W=-90.
+        /// Returns -1 for non-finite (NaN) inputs.
         /// </summary>
         static int ResolveDetailBucket(Vector3 enemyDirection, float dis, float verticalAxisAngle)
         {
@@ -498,7 +522,7 @@ namespace ThatsLit
             if (dis < 10f && verticalAxisAngle < -10f) // Very close and not looking down
             {
                 var dirFlat = new Vector2(enemyDirection.x, enemyDirection.z).normalized;
-                var angle = Vector2.SignedAngle(Vector2.up, dirFlat);
+                var angle = -Vector2.SignedAngle(Vector2.up, dirFlat);
                 if (angle >= -22.5f && angle <= 22.5f) return 10 + 8;
                 else if (angle >= 22.5f && angle <= 67.5f) return 10 + 9;
                 else if (angle >= 67.5f && angle <= 112.5f) return 10 + 6;
@@ -512,7 +536,7 @@ namespace ThatsLit
             else
             {
                 var dirFlat = new Vector2(enemyDirection.x, enemyDirection.z).normalized;
-                var angle = Vector2.SignedAngle(Vector2.up, dirFlat);
+                var angle = -Vector2.SignedAngle(Vector2.up, dirFlat);
                 if (angle >= -22.5f && angle <= 22.5f) return 8;
                 else if (angle >= 22.5f && angle <= 67.5f) return 9;
                 else if (angle >= 67.5f && angle <= 112.5f) return 6;
@@ -521,7 +545,7 @@ namespace ThatsLit
                 else if (angle >= -157.5f && angle <= -112.5f) return 1;
                 else if (angle >= -112.5f && angle <= -67.5f) return 4;
                 else if (angle >= -67.5f && angle <= -22.5f) return 7;
-                else throw new Exception($"[That's Lit] Invalid angle to enemy: {angle}");
+                return -1;
             }
         }
 
@@ -624,32 +648,37 @@ namespace ThatsLit
         public TerrainDetailScore CalculateCenterDetailScore(PlayerTerrainDetailsProfile player, bool unscaled = false)
         {
             TerrainDetailScore cache = default;
-            float scaling = unscaled? 1f : 9f;
             if (player == null || player.DetailTypeStride <= 0) return cache;
-            if (TryGetCache(0, out cache))  return cache;
 
-            if (player?.Details5x5 == null) return cache; // Could be resizing?
-
-            for (int i = 0; i < player.DetailTypeStride; i++)
+            if (!TryGetCache(0, out cache))
             {
-                var info = player.Details5x5[(2*5+2) * player.DetailTypeStride + i];
-                if (!info.casted) continue;
-                Utility.CalculateDetailScore(info.kind, info.count, out var s1, out var s2);
+                if (player.Details5x5 == null) return cache; // Could be resizing?
+
+                for (int i = 0; i < player.DetailTypeStride; i++)
+                {
+                    var info = player.Details5x5[(2 * 5 + 2) * player.DetailTypeStride + i];
+                    if (!info.casted) continue;
+                    Utility.CalculateDetailScore(info.kind, info.count, out var s1, out var s2);
                     Utility.LogUnknownDetail(info.kind, info.name, info.count);
-                s1 *= scaling;
-                s2 *= scaling;
-                cache.prone += s1;
-                cache.regular += s2;
+                    cache.prone += s1;
+                    cache.regular += s2;
+                }
+
+                cache.cached = true;
+                player.detailScoreCache[0] = cache;
             }
 
-            cache.cached = true;
-            player.detailScoreCache[0] = cache;
+            if (!unscaled)
+            {
+                cache.prone *= 9f;
+                cache.regular *= 9f;
+            }
             return cache;
 
-            bool TryGetCache(int index, out TerrainDetailScore cache)
+            bool TryGetCache(int index, out TerrainDetailScore cachedScore)
             {
-                cache = player.detailScoreCache[index];
-                return cache.cached;
+                cachedScore = player.detailScoreCache[index];
+                return cachedScore.cached;
             }
         }
 
@@ -689,41 +718,67 @@ namespace ThatsLit
             return false;
         }
 
-        bool TryGetTerrainDetailPartition(Terrain terrain, out GPUInstancerDetailManager manager, out SpatialPartitionClass spData)
+        static void ClearTerrainDetailSample(PlayerTerrainDetailsProfile player, Vector3 position, bool markValidSample)
+        {
+            Array.Clear(player.detailScoreCache, 0, player.detailScoreCache.Length);
+            if (player.Details5x5 != null)
+                Array.Clear(player.Details5x5, 0, player.Details5x5.Length);
+            player.RecentDetailCount3x3 = 0;
+            player.RecentDetailCount5x5 = 0;
+            player.LastCheckedTime = Time.time;
+            player.LastCheckedPos = position;
+            player.HasValidSample = markValidSample;
+        }
+
+        bool TryGetTerrainDetailPartition(Terrain terrain, out GPUInstancerDetailManager manager, out SpatialPartitionClass spData, out bool isInitializing)
         {
             manager = null;
             spData = null;
+            isInitializing = false;
             if (!terrain || terrain.terrainData == null || terrain.terrainData.size.x <= 0f || terrain.terrainData.size.z <= 0f)
                 return false;
 
-            if (!terrainDetailManagers.TryGetValue(terrain, out manager) || !manager)
+            bool hadCachedManager = terrainDetailManagers.TryGetValue(terrain, out var cachedManager);
+            var currentManager = terrain.GetComponent<GPUInstancerTerrainProxy>()?.detailManager;
+            if (!currentManager)
             {
-                manager = terrain.GetComponent<GPUInstancerTerrainProxy>()?.detailManager;
-                if (!manager)
-                {
-                    terrainDetailManagers.Remove(terrain);
-                    terrainSpatialPartitions.Remove(terrain);
-                    return false;
-                }
-                terrainDetailManagers[terrain] = manager;
+                if (hadCachedManager && !ReferenceEquals(cachedManager, null))
+                    detailPrototypeCache.Remove(cachedManager);
+                terrainDetailManagers.Remove(terrain);
+                terrainSpatialPartitions.Remove(terrain);
+                return false;
             }
+
+            if (!hadCachedManager || !ReferenceEquals(cachedManager, currentManager))
+            {
+                if (hadCachedManager && !ReferenceEquals(cachedManager, null))
+                    detailPrototypeCache.Remove(cachedManager);
+                terrainSpatialPartitions.Remove(terrain);
+                terrainDetailManagers[terrain] = currentManager;
+            }
+            manager = currentManager;
 
             if ((_initializingInstancesField != null && (bool)_initializingInstancesField.GetValue(manager)) || !manager.enabled || !manager.isInitialized)
             {
                 terrainSpatialPartitions.Remove(terrain);
                 detailPrototypeCache.Remove(manager);
+                isInitializing = true;
                 return false;
             }
 
             if (!terrainSpatialPartitions.TryGetValue(terrain, out spData) || spData == null)
             {
                 if (_initializingInstancesField != null && (bool)_initializingInstancesField.GetValue(manager))
+                {
+                    isInitializing = true;
                     return false;
+                }
 
                 spData = _spDataField?.GetValue(manager) as SpatialPartitionClass;
                 if (spData == null || spData.cellRowAndCollumnCountPerTerrain <= 0)
                 {
                     terrainSpatialPartitions.Remove(terrain);
+                    isInitializing = true;
                     return false;
                 }
                 terrainSpatialPartitions[terrain] = spData;
@@ -775,6 +830,8 @@ namespace ThatsLit
 
             int inCellX = px - cellX * resolutionPerCell;
             int inCellY = py - cellY * resolutionPerCell;
+            if ((uint)inCellX >= (uint)resolutionPerCell || (uint)inCellY >= (uint)resolutionPerCell)
+                return 0;
             int idx = inCellX + inCellY * resolutionPerCell;
             if ((uint)idx >= (uint)layerData.Length)
                 return 0;
@@ -782,16 +839,58 @@ namespace ThatsLit
             return layerData[idx];
         }
 
-        int SampleNeighborDetail(Terrain neighbor, int layer, int posX, int posY, int currentResolution)
+        static int ScaleNeighborCoord(int pos, int currentRes, int neighborRes)
         {
-            if (!neighbor || !TryGetTerrainDetailPartition(neighbor, out var neighborMgr, out var neighborSpData))
+            if (neighborRes == currentRes)
+            {
+                if (pos < 0) return neighborRes + pos;
+                if (pos >= currentRes) return pos - currentRes;
+                return pos;
+            }
+            if (pos < 0)
+                return neighborRes + (int)Math.Floor((double)pos * neighborRes / currentRes);
+            if (pos >= currentRes)
+                return (int)((long)(pos - currentRes) * neighborRes / currentRes);
+            return (int)((long)pos * neighborRes / currentRes);
+        }
+
+        int SampleNeighborDetail(Terrain neighbor, string prototypeName, DetailKind prototypeKind, int posX, int posY, int currentResolution)
+        {
+            if (!neighbor || currentResolution <= 0 || !TryGetTerrainDetailPartition(neighbor, out var neighborMgr, out var neighborSpData, out _))
                 return 0;
 
             var protoList = neighborMgr.prototypeList;
-            if (protoList == null || (uint)layer >= (uint)protoList.Count)
+            if (protoList == null || protoList.Count == 0)
                 return 0;
 
-            var proto = protoList[layer] as GPUInstancerDetailPrototype;
+            var neighborPrototypes = GetDetailPrototypes(neighborMgr);
+            int neighborLayer = -1;
+            if (!string.IsNullOrEmpty(prototypeName))
+            {
+                for (int i = 0; i < neighborPrototypes.names.Length; i++)
+                {
+                    if (string.Equals(neighborPrototypes.names[i], prototypeName, StringComparison.Ordinal))
+                    {
+                        neighborLayer = i;
+                        break;
+                    }
+                }
+            }
+            if (neighborLayer < 0 && prototypeKind != DetailKind.Unknown)
+            {
+                for (int i = 0; i < neighborPrototypes.kinds.Length; i++)
+                {
+                    if (neighborPrototypes.kinds[i] == prototypeKind)
+                    {
+                        neighborLayer = i;
+                        break;
+                    }
+                }
+            }
+            if (neighborLayer < 0 || (uint)neighborLayer >= (uint)protoList.Count)
+                return 0;
+
+            var proto = protoList[neighborLayer] as GPUInstancerDetailPrototype;
             if (proto == null)
                 return 0;
 
@@ -799,12 +898,12 @@ namespace ThatsLit
             if (neighborRes <= 0)
                 return 0;
 
-            int nx = posX < 0 ? neighborRes + posX : (posX >= currentResolution ? posX - currentResolution : (neighborRes == currentResolution ? posX : (int)((long)posX * neighborRes / currentResolution)));
-            int ny = posY < 0 ? neighborRes + posY : (posY >= currentResolution ? posY - currentResolution : (neighborRes == currentResolution ? posY : (int)((long)posY * neighborRes / currentResolution)));
+            int nx = ScaleNeighborCoord(posX, currentResolution, neighborRes);
+            int ny = ScaleNeighborCoord(posY, currentResolution, neighborRes);
 
             int dummyCellX = -1, dummyCellY = -1;
             CellClass dummyCell = null;
-            return SampleDetailFromPartition(neighborSpData, neighborRes, layer, nx, ny, ref dummyCellX, ref dummyCellY, ref dummyCell);
+            return SampleDetailFromPartition(neighborSpData, neighborRes, neighborLayer, nx, ny, ref dummyCellX, ref dummyCellY, ref dummyCell);
         }
 
         internal void CheckTerrainDetails(Vector3 position, PlayerTerrainDetailsProfile player)
@@ -814,10 +913,10 @@ namespace ThatsLit
             if (player != null && player.IsProxy)
                 return;
 
-            if (!terrainDetailsUnavailable && (Application.isBatchMode || !HasActiveDetailManager()))
+            if (!terrainDetailsUnavailable && Application.isBatchMode)
             {
                 terrainDetailsUnavailable = true;
-                Logger.LogInfo($"Active detail managers not found, disabling detail check...");
+                Logger.LogInfo($"Batch mode detected, disabling detail check...");
                 return;
             }
 
@@ -830,17 +929,16 @@ namespace ThatsLit
             if (Time.time < player.NextInitRetryTime)
                 return;
 
+            if (!HasActiveDetailManager())
+            {
+                player.NextInitRetryTime = Time.time + 0.5f;
+                return;
+            }
+
             var ray = new Ray(position, Vector3.down);
             if (!Physics.Raycast(ray, out var hit, 100, LayersMaskController.TerrainMask))
             {
-                Array.Clear(player.detailScoreCache, 0, player.detailScoreCache.Length);
-                if (player.Details5x5 != null)
-                    Array.Clear(player.Details5x5, 0, player.Details5x5.Length);
-                player.RecentDetailCount3x3 = 0;
-                player.RecentDetailCount5x5 = 0;
-                player.LastCheckedTime = Time.time;
-                player.LastCheckedPos = position;
-                player.HasValidSample = true;
+                ClearTerrainDetailSample(player, position, markValidSample: true);
                 return;
             }
 
@@ -851,23 +949,28 @@ namespace ThatsLit
             }
             var terrain = lastColliderTerrain;
 
-            // While the terrain detail manager / spatial partitioning data is still initializing,
-            // keep HasValidSample=false and do NOT lock LastCheckedPos so a stationary player retries
-            // without broadcasting fake all-zero terrain scores. Rate-limit retries to 0.5s.
-            if (!terrain || !TryGetTerrainDetailPartition(terrain, out var manager, out var spData))
+            // Non-Terrain colliders or Terrains without GPUI detail proxies have no grass cover: clear stale scores.
+            if (!terrain)
             {
-                player.NextInitRetryTime = Time.time + 0.5f;
+                ClearTerrainDetailSample(player, position, markValidSample: true);
                 return;
             }
 
-            Array.Clear(player.detailScoreCache, 0, player.detailScoreCache.Length);
-            if (player.Details5x5 != null)
-                Array.Clear(player.Details5x5, 0, player.Details5x5.Length);
-            player.RecentDetailCount3x3 = 0;
-            player.RecentDetailCount5x5 = 0;
-            player.LastCheckedTime = Time.time;
-            player.LastCheckedPos = position;
-            player.HasValidSample = true;
+            // While the terrain detail manager / spatial partitioning data is still initializing,
+            // keep HasValidSample=false and do NOT lock LastCheckedPos so a stationary player retries
+            // without broadcasting fake all-zero terrain scores. Rate-limit retries to 0.5s.
+            if (!TryGetTerrainDetailPartition(terrain, out var manager, out var spData, out bool isInitializing))
+            {
+                if (isInitializing)
+                {
+                    player.NextInitRetryTime = Time.time + 0.5f;
+                    return;
+                }
+                ClearTerrainDetailSample(player, position, markValidSample: true);
+                return;
+            }
+
+            ClearTerrainDetailSample(player, position, markValidSample: true);
 
             Vector3 hitRelativePos = hit.point - (terrain.transform.position + terrain.terrainData.bounds.min);
             var currentLocationOnTerrainmap = new Vector2(hitRelativePos.x / terrain.terrainData.size.x, hitRelativePos.z / terrain.terrainData.size.z);
@@ -913,6 +1016,7 @@ namespace ThatsLit
                 if (resolution <= 0) continue;
                 // Object.name allocates a new managed string per call: fetch it once per prototype instead of once per cell.
                 string prototypeName = prototypes.names[d];
+                DetailKind prototypeKind = prototypes.kinds[d];
                 Vector2Int resolutionPos = new Vector2Int((int)(currentLocationOnTerrainmap.x * resolution), (int)(currentLocationOnTerrainmap.y * resolution));
                 // EFT.UI.ConsoleScreen.Log($"JOB: Calculating score for detail#{d} at detail pos ({resolutionPos.x},{resolutionPos.y})" );
                 for (int x = 0; x < 5; x++)
@@ -928,46 +1032,46 @@ namespace ThatsLit
                         }
                         else if (posX < 0 && posY >= 0 && posY < resolution)
                         {
-                            count = SampleNeighborDetail(terrain.leftNeighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(terrain.leftNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posX >= resolution && posY >= 0 && posY < resolution)
                         {
-                            count = SampleNeighborDetail(terrain.rightNeighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(terrain.rightNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY >= resolution && posX >= 0 && posX < resolution)
                         {
-                            count = SampleNeighborDetail(terrain.topNeighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(terrain.topNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY < 0 && posX >= 0 && posX < resolution)
                         {
-                            count = SampleNeighborDetail(terrain.bottomNeighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(terrain.bottomNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY >= resolution && posX >= resolution)
                         {
                             Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.rightNeighbor : (terrain.rightNeighbor != null ? terrain.rightNeighbor.topNeighbor : null);
-                            count = SampleNeighborDetail(neighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY >= resolution && posX < 0)
                         {
                             Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.leftNeighbor : (terrain.leftNeighbor != null ? terrain.leftNeighbor.topNeighbor : null);
-                            count = SampleNeighborDetail(neighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY < 0 && posX >= resolution)
                         {
                             Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.rightNeighbor : (terrain.rightNeighbor != null ? terrain.rightNeighbor.bottomNeighbor : null);
-                            count = SampleNeighborDetail(neighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
                         else if (posY < 0 && posX < 0)
                         {
                             Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.leftNeighbor : (terrain.leftNeighbor != null ? terrain.leftNeighbor.bottomNeighbor : null);
-                            count = SampleNeighborDetail(neighbor, d, posX, posY, resolution);
+                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
                         }
 
                         player.Details5x5[player.GetDetailInfoIndex(x, y, d, player.DetailTypeStride)] = new CastedDetailInfo()
                         {
                             casted = true,
                             name = prototypeName,
-                            kind = prototypes.kinds[d],
+                            kind = prototypeKind,
                             count = count,
                         };
 
