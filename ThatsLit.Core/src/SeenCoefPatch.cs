@@ -147,7 +147,7 @@ namespace ThatsLit
 
                 var lookSettings = __instance.Owner.Settings?.FileSettings?.Look;
                 float secRepeated = Mathf.Max(lookSettings?.SEC_REPEATED_SEEN ?? 1f, 1e-4f);
-                float distRepeated = Mathf.Max(lookSettings?.DIST_REPEATED_SEEN ?? 1f, 1e-4f);
+                float distRepeated = Mathf.Max((float)(lookSettings?.DIST_REPEATED_SEEN ?? 1.0), 1e-4f);
                 var sinceSeenFactorSqr = Mathf.Clamp01(sinceSeen / secRepeated);
                 var sinceSeenFactorSqrSlow = Mathf.Clamp01(sinceSeen / (secRepeated * 2f));
                 var seenPosDeltaFactorSqr = Mathf.Clamp01((float)(lastSeenPosDelta / distRepeated / 4f));
