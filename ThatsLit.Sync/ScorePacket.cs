@@ -5,6 +5,8 @@ namespace ThatsLit.Sync
     public struct ScorePacket : INetSerializable
     {
         public const byte CurrentVersion = 2;
+        public const int V1PayloadSize = 1 + 4 + 4 + 4; // 13
+        public const int PayloadSize = V1PayloadSize + 4 + 4; // 21
 
         public byte version;
         public int netId;
@@ -22,17 +24,34 @@ namespace ThatsLit.Sync
 
         public void Deserialize(NetDataReader reader)
         {
-            version = reader.GetByte();
-            netId = reader.GetInt();
-            score = reader.GetFloat();
-            ambienceScore = reader.GetFloat();
-            if (version >= 2)
+            if (reader == null || reader.AvailableBytes < V1PayloadSize)
             {
+                this = default;
+                return;
+            }
+
+            byte ver = reader.GetByte();
+            if (ver >= 2)
+            {
+                if (reader.AvailableBytes < PayloadSize - 1)
+                {
+                    this = default;
+                    return;
+                }
+
+                version = ver;
+                netId = reader.GetInt();
+                score = reader.GetFloat();
+                ambienceScore = reader.GetFloat();
                 litScoreFactor = reader.GetFloat();
                 baseAmbienceScore = reader.GetFloat();
             }
             else
             {
+                version = ver;
+                netId = reader.GetInt();
+                score = reader.GetFloat();
+                ambienceScore = reader.GetFloat();
                 litScoreFactor = 0f;
                 baseAmbienceScore = ambienceScore;
             }
