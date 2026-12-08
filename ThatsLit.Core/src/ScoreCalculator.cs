@@ -110,11 +110,11 @@ namespace ThatsLit
             float outside1s = Mathf.Clamp01(1f - insideTime);
 
             float ambienceShadowFactor = player.Player.AmbienceShadowFactor;
-            if (gameWorld.IsWinter) ambienceShadowFactor *= 1f - 0.3f * outside1s;
+            if (gameWorld.IsWinter && !IsIndoorOnlyMap) ambienceShadowFactor *= 1f - 0.3f * outside1s;
 
             var baseAmbienceScore = CalculateBaseAmbienceScore(locationId, time, cloud, player);
 
-            if (gameWorld.IsWinter && insideTime < 2f) // Debuff from winter terrain
+            if (gameWorld.IsWinter && !IsIndoorOnlyMap && insideTime < 2f) // Debuff from winter terrain
             {
                 baseAmbienceScore = Mathf.Lerp(baseAmbienceScore, 0.5f, 0.25f * Mathf.InverseLerp(0f, 1.2f, cloud) * Mathf.InverseLerp(1.2f, 0.2f, insideTime)) ;
             }
@@ -144,7 +144,7 @@ namespace ThatsLit
             // =====
             // Scale up ambience score in winter raidsm given any light (regardless ambience shadow)
             // =====
-            if (gameWorld.IsWinter) // Debuff from winter environment when outside
+            if (gameWorld.IsWinter && !IsIndoorOnlyMap) // Debuff from winter environment when outside
             {
                 ambienceScore += 0.2f * Mathf.Clamp01((sunLightScore + moonLightScore) / 0.5f) * Mathf.InverseLerp(1.2f, 0.2f, insideTime);
                 ambienceScore = Mathf.Clamp(ambienceScore, MinBaseAmbienceScore, 1f);
@@ -171,8 +171,8 @@ namespace ThatsLit
 
                 float winterScale = gameWorld.IsWinter ? 0.5f : 1f; // Debuff from winter environment without mutating smoothed state
                 ambienceScore -= player.detailBonusSmooth * winterScale * outside1s;
-                ambienceScore = Mathf.Clamp(ambienceScore, MinBaseAmbienceScore, 1f);
             }
+            ambienceScore = Mathf.Clamp(ambienceScore, MinBaseAmbienceScore, 1f);
             if (ThatsLitPlayer.IsDebugSampleFrame && player.Player.DebugInfo != null)
                 player.Player.DebugInfo.scoreRaw0 = ambienceScore;
 
@@ -661,12 +661,15 @@ namespace ThatsLit
         protected virtual float ScoreDark { get => 0; }
         protected virtual float MultiFrameContrastImpactScale { get => 1f; }
         protected virtual float NightTerrainImpactScale { get => 0.2f; }
+        protected virtual bool IsIndoorOnlyMap => false;
     }
     public class HideoutScoreCalculator : ScoreCalculator
     {
         
         protected override float MinBaseAmbienceScore => -0.65f;
         protected override float MaxBaseAmbienceScore { get => -0.65f; }
+        protected override float NonCloudinessBaseAmbienceScoreImpact => 0f;
+        protected override bool IsIndoorOnlyMap => true;
         protected override float MaxMoonlightScore => 0;
         protected override float MaxSunlightScore => 0;
         protected override float MinAmbienceLum { get => 0.066f; }
@@ -764,6 +767,7 @@ namespace ThatsLit
         public class Data
         {
             private bool isPlayerInParking;
+            private float parkingBlend;
             public bool IsPlayerInParking
             {
                 get => isPlayerInParking;
@@ -777,8 +781,14 @@ namespace ThatsLit
                 }
             }
             public float TimeEnterOrLeaveParking { get; set; }
-            public float ParkingTransitionFactor => Mathf.Clamp01((Time.time - TimeEnterOrLeaveParking) / 5f);
+            public float ParkingTransitionFactor => parkingBlend;
             public bool IsOverhead { get; set; }
+
+            internal void UpdateParkingBlend(bool inParking, float deltaTime)
+            {
+                IsPlayerInParking = inParking;
+                parkingBlend = Mathf.MoveTowards(parkingBlend, inParking ? 1f : 0f, deltaTime / 5f);
+            }
         }
 
         protected override float MinBaseAmbienceScore => -0.8f;
@@ -800,14 +810,14 @@ namespace ThatsLit
         protected override float CalculateMoonLight(PlayerLitScoreProfile player, string locationId, float time, float cloudiness)
         {
             Data data = player.ScoreCalcData as Data;
-            if (data != null && data.IsPlayerInParking) cloudiness = Mathf.Lerp(cloudiness, 1.3f, data.ParkingTransitionFactor);
+            if (data != null && data.ParkingTransitionFactor > 0f) cloudiness = Mathf.Lerp(cloudiness, 1.3f, data.ParkingTransitionFactor);
             return base.CalculateMoonLight(player, locationId, time, cloudiness);
         }
 
         protected override float CalculateSunLight(PlayerLitScoreProfile player, string locationId, float time, float cloudiness)
         {
             Data data = player.ScoreCalcData as Data;
-            if (data != null && data.IsPlayerInParking) cloudiness = Mathf.Lerp(cloudiness, 1.3f, data.ParkingTransitionFactor);
+            if (data != null && data.ParkingTransitionFactor > 0f) cloudiness = Mathf.Lerp(cloudiness, 1.3f, data.ParkingTransitionFactor);
             return base.CalculateSunLight(player, locationId, time, cloudiness);
         }
 
@@ -843,7 +853,7 @@ namespace ThatsLit
                 }
             }
 
-            if (data.IsPlayerInParking != isParking) data.IsPlayerInParking = isParking;
+            data.UpdateParkingBlend(isParking, Time.deltaTime);
             return base.CalculateMultiFrameScore(cloud, fog, rain, gameWorld, player, time, locationId);
         }
 
@@ -855,37 +865,44 @@ namespace ThatsLit
             if (player.ScoreCalcData as Data == null)
                 player.ScoreCalcData = new Data();
             Data data = player.ScoreCalcData as Data;
-            if (data != null && data.IsPlayerInParking)
-                return Mathf.Lerp(base.CalculateBaseAmbienceScore(locationId, time, cloud, player), MinBaseAmbienceScore + 0.15f * cloud , (player.Player.OverheadHaxRatingFactor * player.Player.OverheadHaxRatingFactor) * data.ParkingTransitionFactor);
-            else if (data != null && data.IsOverhead)
+            float baseScore = base.CalculateBaseAmbienceScore(locationId, time, cloud, player);
+            float nonParkingScore = baseScore;
+            if (data != null && data.IsOverhead)
             {
+                float sunFactor = this.CalculateSunLightTimeFactor(locationId, time);
                 // Enhance indoor darkness in daytime
-                if (this.CalculateSunLightTimeFactor(locationId, time) > 0.05f)
-                {
-                    return Mathf.Lerp(base.CalculateBaseAmbienceScore(locationId, time, cloud, player), -0.54f, 0.7f * Mathf.InverseLerp(2f, 7f, Time.time - player.Player.lastOutside) * (player.Player.AmbienceShadowFactor));
-                }
-                else
-                {
-                    // Limiting darkness indoor in nights
-                    float fading = Mathf.Clamp01((player.Player.transform.position.y - 22f) / 2.5f);
-                    return Mathf.Lerp(base.CalculateBaseAmbienceScore(locationId, time, cloud, player), -0.35f + 0.2f * cloud , (player.Player.OverheadHaxRatingFactor * player.Player.OverheadHaxRatingFactor) * 0.9f * fading);
-                }
+                float dayScore = Mathf.Lerp(baseScore, -0.54f, 0.7f * Mathf.InverseLerp(2f, 7f, Time.time - player.Player.lastOutside) * (player.Player.AmbienceShadowFactor));
+                // Limiting darkness indoor in nights
+                float fading = Mathf.Clamp01((player.Player.transform.position.y - 22f) / 2.5f);
+                float nightScore = Mathf.Lerp(baseScore, -0.35f + 0.2f * cloud, (player.Player.OverheadHaxRatingFactor * player.Player.OverheadHaxRatingFactor) * 0.9f * fading);
+                float dayWeight = Mathf.InverseLerp(0.02f, 0.15f, sunFactor);
+                nonParkingScore = Mathf.Lerp(nightScore, dayScore, dayWeight);
             }
 
-            return base.CalculateBaseAmbienceScore(locationId, time, cloud, player);
+            if (data != null && data.ParkingTransitionFactor > 0f)
+            {
+                float parkingTarget = Mathf.Max(MinBaseAmbienceScore, MinBaseAmbienceScore + 0.15f * cloud);
+                return Mathf.Lerp(nonParkingScore, parkingTarget, (player.Player.OverheadHaxRatingFactor * player.Player.OverheadHaxRatingFactor) * data.ParkingTransitionFactor);
+            }
+
+            return nonParkingScore;
         }
 
         protected override float CalculateRawLumScore (FrameStats thisFrame, float lowAmbienceScoreFactor, float hightLightedPixelFactor, PlayerLitScoreProfile player)
         {
             Data data = player.ScoreCalcData as Data;
-            if (data == null || !data.IsPlayerInParking)
+            if (data == null || data.ParkingTransitionFactor <= 0f)
                 return base.CalculateRawLumScore(thisFrame, lowAmbienceScoreFactor, hightLightedPixelFactor, player);
 
-            float lumScore = (thisFrame.avgLum - MinAmbienceLum) * (PixelLumScoreScale*1.2f) * (1+2f*lowAmbienceScoreFactor* lowAmbienceScoreFactor) * (0.1f + lowAmbienceScoreFactor);
-            lumScore *= 1f - (thisFrame.RatioDarkPixels + thisFrame.RatioLowPixels * 0.75f + thisFrame.RatioMidLowPixels * 0.5f) * (1f - thisFrame.cloudiness * 0.15f) * (player.Player.OverheadHaxRatingFactor * player.Player.OverheadHaxRatingFactor) * data.ParkingTransitionFactor;
+            float parkingBlend = data.ParkingTransitionFactor;
+            float baseLumScore = base.CalculateRawLumScore(thisFrame, lowAmbienceScoreFactor, hightLightedPixelFactor, player);
+            float lumScore = (thisFrame.avgLum - MinAmbienceLum) * (PixelLumScoreScale * 1.2f) * (1 + 2f * lowAmbienceScoreFactor * lowAmbienceScoreFactor) * (0.1f + lowAmbienceScoreFactor);
+            float darkAttenuation = Mathf.Clamp01(1f - (thisFrame.RatioDarkPixels + thisFrame.RatioLowPixels * 0.75f + thisFrame.RatioMidLowPixels * 0.5f) * (1f - thisFrame.cloudiness * 0.15f) * (player.Player.OverheadHaxRatingFactor * player.Player.OverheadHaxRatingFactor) * parkingBlend);
+            lumScore *= darkAttenuation;
             lumScore *= 1 + hightLightedPixelFactor;
-            lumScore = Mathf.Clamp(lumScore, 0.1f, 2); // When there is no sun/moon light the player model is pitch black
-            return lumScore;
+            float minFloor = Mathf.Lerp(0f, 0.1f, parkingBlend);
+            lumScore = Mathf.Clamp(lumScore, minFloor, 2f); // When there is no sun/moon light the player model is pitch black
+            return Mathf.Lerp(baseLumScore, lumScore, parkingBlend);
         }
 
         protected override float CalculateMoonLightTimeFactor(string locationId, float time)
@@ -910,7 +927,7 @@ namespace ThatsLit
                 player.ScoreCalcData = new Data();
             Data data = player.ScoreCalcData as Data;
             base.OnGUI(player, layout);
-            if (data != null && data.IsPlayerInParking) GUILayout.Label($"  Parking: { data.ParkingTransitionFactor }");
+            if (data != null && data.ParkingTransitionFactor > 0f) GUILayout.Label($"  Parking: { data.ParkingTransitionFactor }");
         }
     }
     public class ShorelineScoreCalculator : ScoreCalculator
@@ -1045,6 +1062,8 @@ namespace ThatsLit
     {
         
         protected override float MinBaseAmbienceScore => -0.87f;
+        protected override float NonCloudinessBaseAmbienceScoreImpact => 0f;
+        protected override bool IsIndoorOnlyMap => true;
         protected override float MaxMoonlightScore { get => 0; }
         protected override float MaxSunlightScore { get => 0; }
         protected override float MinAmbienceLum { get => 0.002f; }
@@ -1078,6 +1097,8 @@ namespace ThatsLit
         protected override float BunkerBaseAmbienceTarget { get => 0f; }
         protected override float MinBaseAmbienceScore => -0.5f;
         protected override float MaxBaseAmbienceScore => -0.5f;
+        protected override float NonCloudinessBaseAmbienceScoreImpact => 0f;
+        protected override bool IsIndoorOnlyMap => true;
         protected override float MaxMoonlightScore { get => 0; }
         protected override float MaxSunlightScore { get => 0; }
         protected override float MinAmbienceLum { get => 0.02f; }
