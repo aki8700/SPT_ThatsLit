@@ -64,7 +64,7 @@ namespace ThatsLit.Helpers
         {
             methodInfo = DisposeMethods.GetOrAdd(type, t =>
             {
-                var found = t.GetMethod("Dispose", Type.EmptyTypes);
+                var found = t.GetMethod("Dispose", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
                 if (found != null)
                 {
                     Logger.LogDebug($"Caching Dispose Method {t.FullName}");
@@ -81,7 +81,9 @@ namespace ThatsLit.Helpers
 
         public static T GetOrAddComponent<T, K>(K original) where T : Component where K : Component
         {
-            return original.GetComponent<T>() ?? original.gameObject.AddComponent<T>();
+            if (original == null) return null;
+            var existing = original.GetComponent<T>();
+            return existing != null ? existing : original.gameObject.AddComponent<T>();
         }
     }
 }

@@ -138,7 +138,7 @@ namespace ThatsLit
             if (profile?.IsProxy != true) return;
 
             profile.frame0.multiFrameLitScore = Mathf.Clamp(score, -1f, 1f);
-            profile.frame0.ambienceScore = ambienceScore;
+            profile.frame0.ambienceScore = Mathf.Clamp(ambienceScore, -2f, 2f);
             profile.HasScore = true;
             profile.lastProxyUpdateTime = Time.time;
         }
@@ -153,10 +153,10 @@ namespace ThatsLit
             if (profile?.IsProxy != true) return false;
 
             profile.frame0.multiFrameLitScore = Mathf.Clamp(score, -1f, 1f);
-            profile.frame0.ambienceScore = ambienceScore;
+            profile.frame0.ambienceScore = Mathf.Clamp(ambienceScore, -2f, 2f);
             profile.HasScore = true;
-            profile.frame0.baseAmbienceScore = baseAmbienceScore;
-            profile.litScoreFactor = Mathf.Max(0f, litScoreFactor);
+            profile.frame0.baseAmbienceScore = Mathf.Clamp(baseAmbienceScore, -2f, 2f);
+            profile.litScoreFactor = Mathf.Clamp01(litScoreFactor);
             profile.lastProxyUpdateTime = Time.time;
             return true;
         }

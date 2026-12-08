@@ -2,10 +2,13 @@ using BepInEx;
 using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using DrakiaXYZ.VersionChecker;
+using SPT.Reflection.Patching;
 using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
 using static ThatsLit.AssemblyInfo;
 using ThatsLit.Patches.Vision;
-using System.Collections;
 using UnityEngine;
 using EFT.UI;
 
@@ -37,7 +40,9 @@ namespace ThatsLit
                 if (modVersionComparable == 0)
                 {
                     var splitted = ModVersion.Split('.');
-                    modVersionComparable = long.Parse(splitted[0]) * 1_000_000_000L + long.Parse(splitted[1]) * 1_000_000L + long.Parse(splitted[2]);
+                    modVersionComparable = long.Parse(splitted[0], CultureInfo.InvariantCulture) * 1_000_000_000_000L
+                        + long.Parse(splitted[1], CultureInfo.InvariantCulture) * 1_000_000L
+                        + long.Parse(splitted[2], CultureInfo.InvariantCulture);
                 }
                 return modVersionComparable;
             }
@@ -290,8 +295,8 @@ namespace ThatsLit
         public static ConfigEntry<bool> AlternativeReactionFluctuation { get; private set; }
         public static ConfigEntry<float> DarknessImpactScaleOffset { get; private set; }
         public static ConfigEntry<float> BrightnessImpactScaleOffset { get; private set; }
-        public static float DarknessImpactScale => DarknessImpactScaleOffset.Value * 2f;
-        public static float BrightnessImpactScale => BrightnessImpactScaleOffset.Value * 2f;
+        public static float DarknessImpactScale => (DarknessImpactScaleOffset?.Value ?? 0f) * 2f;
+        public static float BrightnessImpactScale => (BrightnessImpactScaleOffset?.Value ?? 0f) * 2f;
         public static ConfigEntry<float> ExtraVisionDistanceScale { get; private set; }
         public static ConfigEntry<float> FinalOffset { get; private set; }
         public static ConfigEntry<float> FinalImpactScaleDelaying { get; private set; }
@@ -317,12 +322,38 @@ namespace ThatsLit
 
         private void Patches(bool cometLoaded)
         {
-            new SeenCoefPatch().Enable();
-            new PartVisionThresholdPatch().Enable();
-            new EncounteringPatch().Enable();
-            new ExtraVisibleDistancePatch().Enable();
-            new InitiateShotMonitor().Enable();
-            new BlindFirePatch().Enable();
+            var enabledCorePatches = new List<ModulePatch>(6);
+            try
+            {
+                void EnableCore(ModulePatch patch)
+                {
+                    patch.Enable();
+                    enabledCorePatches.Add(patch);
+                }
+
+                EnableCore(new SeenCoefPatch());
+                EnableCore(new PartVisionThresholdPatch());
+                EnableCore(new EncounteringPatch());
+                EnableCore(new ExtraVisibleDistancePatch());
+                EnableCore(new InitiateShotMonitor());
+                EnableCore(new BlindFirePatch());
+            }
+            catch
+            {
+                for (int i = enabledCorePatches.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        enabledCorePatches[i].Disable();
+                    }
+                    catch (Exception rollbackEx)
+                    {
+                        Logger.LogWarning($"Failed to roll back patch {enabledCorePatches[i].GetType().Name}: {rollbackEx.Message}");
+                    }
+                }
+                enabled = false;
+                throw;
+            }
             if (SAINLoaded)
             {
                 try
