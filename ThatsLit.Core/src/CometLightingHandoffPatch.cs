@@ -17,20 +17,40 @@ namespace ThatsLit
 
         // COMET 1.0.0 through 1.2.0: Comet.Client.Plugin.ApplyLocalExposure(SAIN Enemy enemy, ref float __result)
         internal static MethodInfo FindTarget()
+            => TryResolveTarget(out _);
+
+        private static MethodInfo TryResolveTarget(out Func<object, EnemyInfo> getter)
         {
+            getter = null;
             var plugin = AccessTools.TypeByName("Comet.Client.Plugin");
-            return plugin == null ? null : AccessTools.Method(plugin, "ApplyLocalExposure");
+            if (plugin == null)
+                return null;
+
+            var method = AccessTools.Method(plugin, "ApplyLocalExposure");
+            if (method == null || method.ReturnType != typeof(void))
+                return null;
+
+            var parameters = method.GetParameters();
+            if (parameters.Length < 2)
+                return null;
+
+            var enemyType = parameters[0].ParameterType;
+            if (enemyType == null || enemyType.IsByRef)
+                return null;
+
+            getter = SainEnemy.TryCreateEnemyInfoGetter(enemyType);
+            return getter != null ? method : null;
         }
 
         protected override MethodBase GetTargetMethod()
         {
-            var target = FindTarget();
-            enemyInfoOf = SainEnemy.EnemyInfoGetter(target.GetParameters()[0].ParameterType);
+            var target = TryResolveTarget(out var getter);
+            enemyInfoOf = getter;
             return target;
         }
 
         [PatchPrefix]
         public static bool PatchPrefix(object __0)
-            => __0 == null || !SeenCoefPatch.AppliesBrightness(enemyInfoOf(__0));
+            => __0 == null || enemyInfoOf == null || !SeenCoefPatch.AppliesBrightness(enemyInfoOf(__0));
     }
 }
