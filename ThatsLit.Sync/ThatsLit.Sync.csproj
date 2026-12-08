@@ -22,6 +22,10 @@
       <HintPath>$(ManagedAssembliesPath)\Assembly-CSharp.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="DissonanceVoip">
+      <HintPath>$(ManagedAssembliesPath)\DissonanceVoip.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="Comfort">
       <HintPath>$(ManagedAssembliesPath)\Comfort.dll</HintPath>
       <Private>false</Private>
