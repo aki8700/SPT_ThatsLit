@@ -1,4 +1,5 @@
 // #define DEBUG_DETAILS
+using System;
 using UnityEngine;
 
 namespace ThatsLit
@@ -11,6 +12,7 @@ namespace ThatsLit
         {
             Foliage = foliage;
             CastedFoliageColliders = castedFoliageColliders;
+            IsFoliageSorted = true;
         }
 
         public Collider[] CastedFoliageColliders { get; internal set; }
@@ -19,6 +21,20 @@ namespace ThatsLit
         public float LastCheckedTime { get; internal set; }
         public Vector3 LastCheckedPos { get; internal set; }
         public bool IsFoliageSorted { get; internal set; }
+
+        internal void Reset(float time, Vector3 pos)
+        {
+            FoliageScore = 0f;
+            FoliageCount = 0;
+            IsFoliageSorted = true;
+            LastCheckedTime = time;
+            LastCheckedPos = pos;
+            if (Foliage != null && Foliage.Length > 0)
+                Array.Clear(Foliage, 0, Foliage.Length);
+            if (CastedFoliageColliders != null && CastedFoliageColliders.Length > 0)
+                Array.Clear(CastedFoliageColliders, 0, CastedFoliageColliders.Length);
+        }
+
         public FoliageInfo? Nearest
         {
             get

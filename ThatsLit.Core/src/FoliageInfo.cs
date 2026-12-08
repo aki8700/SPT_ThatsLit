@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace ThatsLit
 {
-    public struct FoliageInfo : IComparable<FoliageInfo>
+    public struct FoliageInfo : IComparable<FoliageInfo>, IEquatable<FoliageInfo>
     {
         public string name;
         public Vector2 dir;
@@ -14,17 +14,21 @@ namespace ThatsLit
         {
             return dis.CompareTo(other.dis);
         }
-        public static bool operator == (FoliageInfo x, FoliageInfo y)
+        public bool Equals(FoliageInfo other)
         {
-            return x.name == y.name && x.dis.Equals(y.dis) && x.dir.Equals(y.dir);
+            return name == other.name && dis.Equals(other.dis) && dir.Equals(other.dir);
         }
-        public static bool operator != (FoliageInfo x, FoliageInfo y)
+        public static bool operator ==(FoliageInfo x, FoliageInfo y)
         {
-            return !(x == y);
+            return x.Equals(y);
+        }
+        public static bool operator !=(FoliageInfo x, FoliageInfo y)
+        {
+            return !x.Equals(y);
         }
         public override bool Equals(object obj)
         {
-            return obj is FoliageInfo other && this == other;
+            return obj is FoliageInfo other && Equals(other);
         }
         public override int GetHashCode() => (name, dir, dis).GetHashCode();
     }
