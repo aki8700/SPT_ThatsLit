@@ -98,9 +98,10 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 ### SPT 4.1 Port & Performance
 
 #### Supported Versions
-- **SPT**: `4.1.x` (built & tested on SPT `4.1.6` / EFT `0.16.9.5.40743`)
-- **SAIN**: `4.5.x` (optional, recommended)
-- **Fika / Headless**: Optional Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon
+- **SPT**: `4.1.x` (built for SPT `4.1.6` / EFT `0.16.9.5.40743`; startup-tested on a Fika Headless host)
+- **SAIN**: `4.5.x` (optional, recommended; startup-tested with `4.5.1`)
+- **COMET**: optional (startup-tested with `1.3.0`; see the COMET tab)
+- **Fika / Headless**: Optional Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon (startup-tested with Fika `2.4.6`)
 
 #### What Changed in This SPT 4.1.x Port
 - **EFT `0.16.9.5.40743` & SAIN `4.5.x` Compatibility**:
@@ -111,11 +112,11 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 - **Optional Fika `2.4.x` + Headless `1.5.x` Support (`ThatsLit.Sync`)**:
   - Full client-to-host synchronization of **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib.
   - Headless (`-batchmode`) automatically bypasses GPU camera creation while keeping foliage and synced client brightness/grass scores active for bots.
-- **Packaging (`1.416.1`)**: The archive now extracts directly into the SPT root. `README.md` and `LICENSE` live in `BepInEx\plugins\ThatsLit\`, and Fika Sync is a separate addon archive instead of an `Optional_Fika_Sync` folder.
-- **Stability & Polish (`1.4100.4`–`1.4100.5`)**:
-  - Isolated optional SAIN and COMET compatibility hooks in individual exception guards so third-party updates cannot break plugin load, and hardened startup/lifecycle checks (`IsInitialized`, cached `IsBatchMode`, and 64-bit `ModVersionComparable`).
-  - Unified BepInEx logging under a single `"That's Lit"` source without per-log stack-trace overhead, upgraded benchmark timing to sub-millisecond precision, and prevented repeated stopwatch warning toasts.
-  - Cleaned up F12 configuration descriptions, ordering, and ranges (including removing the duplicate `Bot Look Direction Tweaks` toggle in favor of `Nearest Bot Steering` and updating the missing-Sync notice to reference the separate Sync addon download).
+- **Version numbering**: Releases before 1.416.1 were numbered `1.4100.x`. The current line starts at `1.416.1`, which is a plain SemVer number but lower than `1.4100.5`. Delete the old `ThatsLit.Core.dll` / `ThatsLit.Sync.dll` before upgrading. `1.416.1` is the old `1.4100.5` with the archive layout fixed (it extracts straight into the SPT root, and Fika Sync is a separate archive). `1.416.2` has no gameplay change and removes a false error in the BepInEx log caused by a typo in the shipped `empty.thatslitcompat.json` example.
+- **Stability & Polish**:
+  - Optional SAIN and COMET compatibility hooks are isolated in individual exception guards, so a third-party update cannot break plugin load. Startup and lifecycle checks are hardened.
+  - Logging goes through a single `"That's Lit"` source without per-log stack-trace overhead, and repeated stopwatch warning toasts are suppressed.
+  - F12 descriptions, ordering, and ranges are cleaned up. The duplicate `Bot Look Direction Tweaks` toggle is replaced by `Nearest Bot Steering`, and the missing-Sync notice points to the separate Sync addon download.
 
 #### Performance improvements
 
@@ -128,7 +129,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ### Installation & Fika
 
 #### Single-Player (Solo SPT 4.1.x)
-1. Download **`ThatsLit_1.416.1_SPT4.1.zip`**.
+1. Download **`ThatsLit_1.416.2_SPT4.1.zip`**.
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.
@@ -146,11 +147,11 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 #### Custom Gear Compatibility (`*.thatslitcompat.json`)
 Custom lights, lasers, NVGs, and thermal optics/goggles from other mods can be registered by dropping any `*.thatslitcompat.json` file anywhere inside `BepInEx\plugins\`. Refer to `default.thatslitcompat.json`, `empty.thatslitcompat.json`, and `That's Lit Compat Guide.md` included in the zip.
 
-Since 1.4100.2, night vision and thermal goggles without an entry use the generic vanilla values for their type. Lights, lasers, and night vision or thermal scopes still need an entry. The BepInEx log names each unlisted item once per game session (`No thatslitcompat entry for ...`).
+Night vision and thermal goggles without an entry use the generic vanilla values for their type. Lights, lasers, and night vision or thermal scopes still need an entry. The BepInEx log names each unlisted item once per game session (`No thatslitcompat entry for ...`).
 
 ### SAIN
 
-SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it from your brightness. From 1.4100.3, That's Lit removes SAIN's night delay for each human player it has brightness for, so darkness is judged once. Bots therefore spot you sooner at night than in earlier versions. If bots now react too fast in the dark, raise **2. Darkness / Brightness > Darkness Impact Offset** (default 0.5, maximum 1) on the machine that hosts the AI. On a headless host, edit `BepInEx\config\bastudio.thatslit.cfg`.
+SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it from your brightness. That's Lit removes SAIN's night delay for each human player it has brightness for, so darkness is judged once. Bots therefore spot you sooner at night than in earlier versions. If bots now react too fast in the dark, raise **2. Darkness / Brightness > Darkness Impact Offset** (default 0.5, maximum 1) on the machine that hosts the AI. On a headless host, edit `BepInEx\config\bastudio.thatslit.cfg`.
 
 - SAIN's light effects stay: your white light, laser, or IR device still speeds up detection, and so does a bot's own light when you are in its range.
 - SAIN still applies its weather modifier, because That's Lit does not model fog or rain. SAIN's night vision distance is unchanged.
@@ -158,9 +159,9 @@ SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it fro
 
 ### COMET
 
-For COMET 1.0.0 through 1.2.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md)
+For COMET 1.0.0 through 1.3.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md)
 
-COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. From 1.4100.1, That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players on a headless AI host without ThatsLit.Sync. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.2.0/Client/LocalExposureAdapter.cs)
+COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players on a headless AI host without ThatsLit.Sync. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.2.0/Client/LocalExposureAdapter.cs)
 
 | Which mod should handle lighting for human players? | Settings |
 | --- | --- |
@@ -169,11 +170,25 @@ COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts
 
 COMET's author reports no personal raid test of either pairing. The SAIN AI vs AI limits control sight and hearing between bots separately. [COMET 1.2.0 compatibility guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md#known-overlap)
 
+### Compatibility
+
+Status of other mods with That's Lit `1.416.2`. "Startup-tested" means the mod loaded together with That's Lit on a Fika Headless host (SPT 4.1.6) with no errors in the BepInEx log. It is not a raid test. Mods in the last group were not tested at all.
+
+| Status | Mods |
+| --- | --- |
+| Handled in code | **SAIN 4.5.x** (night delay handoff), **COMET** (lighting handoff), **Fika 2.4.x / Headless** (via the Sync addon). See their tabs. |
+| Startup-tested together | ORBIT 3.5.0, ODT Engine Fixes 0.26.1, BotTraversal 2.0.0, DrakiaXYZ Waypoints and BigBrain, SAINPersonalityMixer, MoreBots, Skills Extended, Progressive Bot System (server side) |
+| Can change what the brightness camera measures (not tested) | Lighting and graphics mods (ShadowFlickerFix, AmandsGraphics, HollywoodFX), time and weather changers (SamSWAT Time and Weather Changer), NVG scope or goggle brightness mods (NVGSightDimmer), culling mods (PerfectCulling), and custom maps with their own lighting (Manimal maps). Realism (client side) was not part of the startup test either. |
+
+If bots seem too blind or too sharp after adding a mod from the last row, compare with that mod disabled and adjust **2. Darkness / Brightness > Darkness Impact Offset**. Reports are welcome on the [GitHub repository](https://github.com/aki8700/SPT_ThatsLit/issues).
+
+Mods that change which bots spawn or what gear they carry (Progressive Bot System, Realism) matter at night: bots need NVGs or lights for night raids to stay balanced.
+
 ### Recommended Mods & SAIN
 
 #### SAIN (4.5.x) Tuning Tips
 - **Try one tier harder**: Because That's Lit slows bot recognition when you use darkness and concealment well, raising your SAIN preset by a tier (e.g., *I Like Pain* or *Death Wish*) gives a very rewarding PvP-like feel. **SAIN decides how dangerous bots are when they clearly see you; That's Lit decides how humanly blind they become when you use cover and shadows.**
-- **Night Visibility Tuning**: Because That's Lit replaces SAIN's night sight delay for human players it samples (from 1.4100.3), adjust **That's Lit > 2. Darkness / Brightness > Darkness Impact Offset** (default `0.5`, range `0`–`1`) on the AI host rather than SAIN's `Night Vision Modifier` — lower it if bots feel too blind at night, or raise it if bots react too fast in the dark. (SAIN's `Night Vision Modifier` only affects AI targets and maps or players without That's Lit brightness.)
+- **Night Visibility Tuning**: Because That's Lit replaces SAIN's night sight delay for human players it samples , adjust **That's Lit > 2. Darkness / Brightness > Darkness Impact Offset** (default `0.5`, range `0`–`1`) on the AI host rather than SAIN's `Night Vision Modifier` — lower it if bots feel too blind at night, or raise it if bots react too fast in the dark. (SAIN's `Night Vision Modifier` only affects AI targets and maps or players without That's Lit brightness.)
 - **Not Looking At Bot**: SAIN nerfs bots when you aren't facing them; consider adjusting or disabling this if stacking with That's Lit feels too forgiving.
 
 ![SAIN Not Looking At Bot](https://i.imgur.com/CnscljG.jpeg)
