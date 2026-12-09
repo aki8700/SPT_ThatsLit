@@ -12,6 +12,12 @@
     <PluginsPath>$(EFTPath)\BepInEx\plugins</PluginsPath>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
   <ItemGroup>
     <Reference Include="BepInEx">
       <HintPath>$(BepInExPath)\BepInEx.dll</HintPath>
