@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Comfort.Common;
 using EFT;
 using UnityEngine;
@@ -21,15 +22,56 @@ namespace ThatsLit
             return world.AllThatsLitPlayers.TryGetValue(player, out tlp) && tlp != null;
         }
 
-        private static void SafeInvoke(Action handler, string eventName)
+        private sealed class InvocationCache<TDelegate> where TDelegate : Delegate
         {
-            if (handler == null) return;
-            foreach (var d in handler.GetInvocationList())
+            public readonly TDelegate Source;
+            public readonly TDelegate[] List;
+
+            public InvocationCache(TDelegate source, TDelegate[] list)
             {
-                if (!(d is Action callback)) continue;
+                Source = source;
+                List = list;
+            }
+        }
+
+        private static TDelegate[] GetCachedInvocationList<TDelegate>(TDelegate handler, ref InvocationCache<TDelegate> cache)
+            where TDelegate : Delegate
+        {
+            if (handler == null)
+            {
+                if (Volatile.Read(ref cache) != null)
+                    Volatile.Write(ref cache, null);
+                return null;
+            }
+
+            var snapshot = Volatile.Read(ref cache);
+            if (snapshot != null && ReferenceEquals(snapshot.Source, handler))
+                return snapshot.List;
+
+            var raw = handler.GetInvocationList();
+            var typed = new TDelegate[raw.Length];
+            int count = 0;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                if (raw[i] is TDelegate callback)
+                    typed[count++] = callback;
+            }
+            if (count != typed.Length)
+                Array.Resize(ref typed, count);
+
+            Volatile.Write(ref cache, new InvocationCache<TDelegate>(handler, typed));
+            return typed;
+        }
+
+        private static void SafeInvoke(Action handler, ref InvocationCache<Action> cache, string eventName)
+        {
+            var list = GetCachedInvocationList(handler, ref cache);
+            if (list == null) return;
+            for (int i = 0; i < list.Length; i++)
+            {
                 try
                 {
-                    callback();
+                    list[i]();
                 }
                 catch (Exception ex)
                 {
@@ -38,15 +80,15 @@ namespace ThatsLit
             }
         }
 
-        private static void SafeInvoke<T>(Action<T> handler, T arg, string eventName)
+        private static void SafeInvoke<T>(Action<T> handler, ref InvocationCache<Action<T>> cache, T arg, string eventName)
         {
-            if (handler == null) return;
-            foreach (var d in handler.GetInvocationList())
+            var list = GetCachedInvocationList(handler, ref cache);
+            if (list == null) return;
+            for (int i = 0; i < list.Length; i++)
             {
-                if (!(d is Action<T> callback)) continue;
                 try
                 {
-                    callback(arg);
+                    list[i](arg);
                 }
                 catch (Exception ex)
                 {
@@ -55,15 +97,15 @@ namespace ThatsLit
             }
         }
 
-        private static void SafeInvoke<T1, T2, T3>(Action<T1, T2, T3> handler, T1 arg1, T2 arg2, T3 arg3, string eventName)
+        private static void SafeInvoke<T1, T2, T3>(Action<T1, T2, T3> handler, ref InvocationCache<Action<T1, T2, T3>> cache, T1 arg1, T2 arg2, T3 arg3, string eventName)
         {
-            if (handler == null) return;
-            foreach (var d in handler.GetInvocationList())
+            var list = GetCachedInvocationList(handler, ref cache);
+            if (list == null) return;
+            for (int i = 0; i < list.Length; i++)
             {
-                if (!(d is Action<T1, T2, T3> callback)) continue;
                 try
                 {
-                    callback(arg1, arg2, arg3);
+                    list[i](arg1, arg2, arg3);
                 }
                 catch (Exception ex)
                 {
@@ -228,19 +270,18 @@ namespace ThatsLit
             return player.Foliage?.FoliageScore ?? 0;
         }
         public static Func<Player, bool> ShouldSetupPlayer;
+        private static InvocationCache<Func<Player, bool>> _shouldSetupPlayerCache;
         internal static bool InvokeShouldSetupPlayer(Player player)
         {
-            var handler = ShouldSetupPlayer;
-            if (handler == null)
+            var list = GetCachedInvocationList(ShouldSetupPlayer, ref _shouldSetupPlayerCache);
+            if (list == null)
                 return true;
 
-            foreach (var d in handler.GetInvocationList())
+            for (int i = 0; i < list.Length; i++)
             {
-                if (!(d is Func<Player, bool> callback))
-                    continue;
                 try
                 {
-                    if (!callback(player))
+                    if (!list[i](player))
                         return false;
                 }
                 catch (Exception ex)
@@ -258,43 +299,77 @@ namespace ThatsLit
         public static Action<ThatsLitPlayer> OnPlayerSurroundingTerrainSampledDirect;
         public static Action<Player> OnPlayerSurroundingTerrainSampled;
 
+        private static InvocationCache<Action<ThatsLitGameworld>> _onGameWorldSetupCache;
+        private static InvocationCache<Action> _onGameWorldDestroyedCache;
+        private static InvocationCache<Action<Player>> _onBeforePlayerSetupCache;
+        private static InvocationCache<Action<ThatsLitPlayer>> _onBeforePlayerSetupDirectCache;
+        private static InvocationCache<Action> _onMainPlayerGUICache;
+        private static InvocationCache<Action<ThatsLitPlayer, float, float>> _onPlayerBrightnessScoreCalculatedDirectCache;
+        private static InvocationCache<Action<Player, float, float>> _onPlayerBrightnessScoreCalculatedCache;
+        private static InvocationCache<Action<ThatsLitPlayer>> _onPlayerSurroundingTerrainSampledDirectCache;
+        private static InvocationCache<Action<Player>> _onPlayerSurroundingTerrainSampledCache;
+
         internal static void InvokeGameWorldSetup(ThatsLitGameworld world)
         {
-            SafeInvoke(OnGameWorldSetup, world, nameof(OnGameWorldSetup));
+            SafeInvoke(OnGameWorldSetup, ref _onGameWorldSetupCache, world, nameof(OnGameWorldSetup));
         }
 
         internal static void InvokeGameWorldDestroyed()
         {
-            SafeInvoke(OnGameWorldDestroyed, nameof(OnGameWorldDestroyed));
+            SafeInvoke(OnGameWorldDestroyed, ref _onGameWorldDestroyedCache, nameof(OnGameWorldDestroyed));
         }
 
         internal static void InvokeBeforePlayerSetup(ThatsLitPlayer player)
         {
             if (player == null) return;
-            if (player.Player != null)
-                SafeInvoke(OnBeforePlayerSetup, player.Player, nameof(OnBeforePlayerSetup));
-            SafeInvoke(OnBeforePlayerSetupDirect, player, nameof(OnBeforePlayerSetupDirect));
+            var playerHandler = OnBeforePlayerSetup;
+            if (playerHandler != null)
+            {
+                if (player.Player != null)
+                    SafeInvoke(playerHandler, ref _onBeforePlayerSetupCache, player.Player, nameof(OnBeforePlayerSetup));
+            }
+            else if (Volatile.Read(ref _onBeforePlayerSetupCache) != null)
+            {
+                Volatile.Write(ref _onBeforePlayerSetupCache, null);
+            }
+            SafeInvoke(OnBeforePlayerSetupDirect, ref _onBeforePlayerSetupDirectCache, player, nameof(OnBeforePlayerSetupDirect));
         }
 
         internal static void InvokeMainPlayerGUI(ThatsLitPlayer player)
         {
-            SafeInvoke(OnMainPlayerGUI, nameof(OnMainPlayerGUI));
+            SafeInvoke(OnMainPlayerGUI, ref _onMainPlayerGUICache, nameof(OnMainPlayerGUI));
         }
 
         internal static void InvokePlayerBrightnessScoreCalculated(ThatsLitPlayer player, float score, float ambienceScore)
         {
             if (player == null) return;
-            SafeInvoke(OnPlayerBrightnessScoreCalculatedDirect, player, score, ambienceScore, nameof(OnPlayerBrightnessScoreCalculatedDirect));
-            if (player.Player != null)
-                SafeInvoke(OnPlayerBrightnessScoreCalculated, player.Player, score, ambienceScore, nameof(OnPlayerBrightnessScoreCalculated));
+            SafeInvoke(OnPlayerBrightnessScoreCalculatedDirect, ref _onPlayerBrightnessScoreCalculatedDirectCache, player, score, ambienceScore, nameof(OnPlayerBrightnessScoreCalculatedDirect));
+            var playerHandler = OnPlayerBrightnessScoreCalculated;
+            if (playerHandler != null)
+            {
+                if (player.Player != null)
+                    SafeInvoke(playerHandler, ref _onPlayerBrightnessScoreCalculatedCache, player.Player, score, ambienceScore, nameof(OnPlayerBrightnessScoreCalculated));
+            }
+            else if (Volatile.Read(ref _onPlayerBrightnessScoreCalculatedCache) != null)
+            {
+                Volatile.Write(ref _onPlayerBrightnessScoreCalculatedCache, null);
+            }
         }
 
         internal static void InvokePlayerSurroundingTerrainSampled(ThatsLitPlayer player)
         {
             if (player == null) return;
-            SafeInvoke(OnPlayerSurroundingTerrainSampledDirect, player, nameof(OnPlayerSurroundingTerrainSampledDirect));
-            if (player.Player != null)
-                SafeInvoke(OnPlayerSurroundingTerrainSampled, player.Player, nameof(OnPlayerSurroundingTerrainSampled));
+            SafeInvoke(OnPlayerSurroundingTerrainSampledDirect, ref _onPlayerSurroundingTerrainSampledDirectCache, player, nameof(OnPlayerSurroundingTerrainSampledDirect));
+            var playerHandler = OnPlayerSurroundingTerrainSampled;
+            if (playerHandler != null)
+            {
+                if (player.Player != null)
+                    SafeInvoke(playerHandler, ref _onPlayerSurroundingTerrainSampledCache, player.Player, nameof(OnPlayerSurroundingTerrainSampled));
+            }
+            else if (Volatile.Read(ref _onPlayerSurroundingTerrainSampledCache) != null)
+            {
+                Volatile.Write(ref _onPlayerSurroundingTerrainSampledCache, null);
+            }
         }
 
         // ===== Terrain detail (grass) proxy: lets That's Lit Sync feed remotely sampled grass scores to hosts that

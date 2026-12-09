@@ -60,6 +60,7 @@ namespace ThatsLit
         public static bool IsInitialized { get; private set; }
         internal static bool IsBatchMode { get; private set; }
         internal static bool SAINLoaded { get; private set; }
+        internal static bool IsBenchmarkActive { get; private set; }
         internal static ManagedStopWatch swUpdate, swFUpdate, swGUI, swFoliage, swTerrain, swScoreCalc, swSeenCoef, swEncountering, swExtraVisDis, swBlindFireScatter;
         static ThatsLitPlugin()
         {
@@ -73,6 +74,25 @@ namespace ThatsLit
             swEncountering     = new ManagedStopWatch("Encountering");
             swExtraVisDis      = new ManagedStopWatch("ExtraVisDis");
             swBlindFireScatter = new ManagedStopWatch("BlindFireScatter");
+        }
+
+        private static void RefreshBenchmarkState()
+        {
+            bool active = (EnableBenchmark?.Value ?? false) && (DebugInfo?.Value ?? false);
+            IsBenchmarkActive = active;
+            if (!active)
+            {
+                swUpdate.Release();
+                swFUpdate.Release();
+                swGUI.Release();
+                swFoliage.Release();
+                swTerrain.Release();
+                swScoreCalc.Release();
+                swSeenCoef.Release();
+                swEncountering.Release();
+                swExtraVisDis.Release();
+                swBlindFireScatter.Release();
+            }
         }
 
         private void Awake()
@@ -149,118 +169,138 @@ namespace ThatsLit
 
         private void BindConfigs()
         {
-            string category = "0. Readme";
-            Config.Bind(category,
-                        "Performance (Readme)",
-                        true,
-                        new ConfigDescription("The mod takes away at least several fps. Actual overhead varies from machine to machine, some lose 5, some lose 20. You can try giving up the brightness module if the performance is not acceptable.",
-                                                         null,
-                                                         new ConfigurationManagerAttributes() { ReadOnly = true }));
-            Config.Bind(category,
-                        "Balance (Readme)",
-                        true,
-                        new ConfigDescription("The mod aims to make AIs reasonable without making it easy, but it requires some proper setup. Besides, SAIN or other mods can change bots, and everyone has different configurations, so you may have different experience than mine with default That's Lit configs. Check \"Recommended Mods\" on the mod page for more info.",
-                                                         null,
-                                                         new ConfigurationManagerAttributes() { ReadOnly = true }));
-            Config.Bind(category,
-                        "Mechanics (Readme)",
-                        true,
-                        new ConfigDescription("The mod tries to make everything as intuitive as possible so you can enjoy human-like AIs by just applying common sense. However, EFT's AIs are never designed to be human-like, the mod basically \"imagines up\" some new systems out of data here and there in the game, so there are things that can't be done or can't be very accurate. It's best to read the mod description page if you want to make the most out of That's Lit.",
-                                                         null,
-                                                         new ConfigurationManagerAttributes() { ReadOnly = true }));
+            bool prevSaveOnConfigSet = Config.SaveOnConfigSet;
+            Config.SaveOnConfigSet = false;
+            try
+            {
+                string category = "0. Readme";
+                Config.Bind(category,
+                            "Performance (Readme)",
+                            true,
+                            new ConfigDescription("The mod takes away at least several fps. Actual overhead varies from machine to machine, some lose 5, some lose 20. You can try giving up the brightness module if the performance is not acceptable.",
+                                                             null,
+                                                             new ConfigurationManagerAttributes() { ReadOnly = true }));
+                Config.Bind(category,
+                            "Balance (Readme)",
+                            true,
+                            new ConfigDescription("The mod aims to make AIs reasonable without making it easy, but it requires some proper setup. Besides, SAIN or other mods can change bots, and everyone has different configurations, so you may have different experience than mine with default That's Lit configs. Check \"Recommended Mods\" on the mod page for more info.",
+                                                             null,
+                                                             new ConfigurationManagerAttributes() { ReadOnly = true }));
+                Config.Bind(category,
+                            "Mechanics (Readme)",
+                            true,
+                            new ConfigDescription("The mod tries to make everything as intuitive as possible so you can enjoy human-like AIs by just applying common sense. However, EFT's AIs are never designed to be human-like, the mod basically \"imagines up\" some new systems out of data here and there in the game, so there are things that can't be done or can't be very accurate. It's best to read the mod description page if you want to make the most out of That's Lit.",
+                                                             null,
+                                                             new ConfigurationManagerAttributes() { ReadOnly = true }));
 
-            category = "1. Main";
-            EnabledMod = Config.Bind(category, "Enable", true, "Enable the mod. Some features can't be re-enabled in raids.");
+                category = "1. Main";
+                EnabledMod = Config.Bind(category, "Enable", true, "Enable the mod. Some features can't be re-enabled in raids.");
 
-            category = "2. Darkness / Brightness";
-            EnabledLighting               = Config.Bind(category, "Enable", true, new ConfigDescription("Enable the module. With this turned off, AIs are not affected by your brightness.", null, new ConfigurationManagerAttributes() { Order = 101 }));
-            EnabledCameraThrottling       = Config.Bind(category, "Throttle Camera", false, new ConfigDescription("Cache the 6-angle brightness readings and dynamically rate-limit the brightness camera (bright daylight, active darkness, and stationary idle) to reduce main-thread CPU culling cost without losing stealth accuracy.", null, new ConfigurationManagerAttributes() { Order = 100 }));
-            CameraMaxRateHz               = Config.Bind(category, "Camera Max Rate (Hz)", 18, new ConfigDescription("Maximum brightness camera render rate (Hz) when Throttle Camera is enabled (0 = uncapped in darkness). Default 18 Hz completes 3 full 6-angle sweeps per second while moving or reacting to light/pose changes.", new AcceptableValueRange<int>(0, 60), new ConfigurationManagerAttributes() { Order = 99 }));
-            CameraIdleRateHz              = Config.Bind(category, "Camera Idle Rate (Hz)", 6, new ConfigDescription("Brightness camera render rate (Hz) when Throttle Camera is enabled and the player is stationary with stable pose and lights. Default 6 Hz completes 1 full 6-angle sweep per second.", new AcceptableValueRange<int>(1, 30), new ConfigurationManagerAttributes() { Order = 98 }));
-            DarknessImpactScaleOffset     = Config.Bind(category, "Darkness Impact Offset", 0.5f, new ConfigDescription("Scale how much slower AI notices players due to darkness. If That's Lit changes bot reaction from 1s to 3s, setting to 100% will make it 5s (double from 50%). Be careful when increasing this as it can easily break combat balance.", new AcceptableValueRange<float>(0f, 1.0f), new ConfigurationManagerAttributes() { Order = 95 }));
-            BrightnessImpactScaleOffset   = Config.Bind(category, "Brightness Impact Offset", 0.5f, new ConfigDescription("Scale how much faster AI notices players due to brightness. If That's Lit changes bot reaction from 3s to 2s, setting to 100% will make it 1s (double from 50%; will not go below 50% of original). Be careful when increasing this as it can easily break combat balance.", new AcceptableValueRange<float>(0f, 1.0f), new ConfigurationManagerAttributes() { Order = 94 }));
-            ExtraVisionDistanceScale      = Config.Bind(category, "Extra Vision Distance Scale", 1f, new ConfigDescription("Scale how much further AI notices players under some circumstances. This is designed to compensate low night vision distance from SAIN; you may want to set this to 0 if you don't run SAIN.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 93 }));
-            EnableFactoryNight            = Config.Bind(category, "Factory (Night)", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableLighthouse              = Config.Bind(category, "Lighthouse", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableShoreline               = Config.Bind(category, "Shoreline", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableReserve                 = Config.Bind(category, "Reserve", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableWoods                   = Config.Bind(category, "Woods", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableInterchange             = Config.Bind(category, "Interchange", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableCustoms                 = Config.Bind(category, "Customs", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableStreets                 = Config.Bind(category, "Streets", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            EnableGroundZero              = Config.Bind(category, "Ground Zero", true, "Enable darkness/brightness on the map. This config is used on raid start.");
-            // EnableLab                  = Config.Bind(category, "Lab", false, "Enable darkness/brightness on the map.");
-            VolumetricLightRenderer       = Config.Bind(category, "Observe Volumetric Lights", true, "Let Brightness Module react to volumetric lights. Disable this if it causes issues. Requires a game restart to take effect.");
+                category = "2. Darkness / Brightness";
+                EnabledLighting               = Config.Bind(category, "Enable", true, new ConfigDescription("Enable the module. With this turned off, AIs are not affected by your brightness.", null, new ConfigurationManagerAttributes() { Order = 101 }));
+                EnabledCameraThrottling       = Config.Bind(category, "Throttle Camera", false, new ConfigDescription("Cache the 6-angle brightness readings and dynamically rate-limit the brightness camera (bright daylight, active darkness, and stationary idle) to reduce main-thread CPU culling cost without losing stealth accuracy.", null, new ConfigurationManagerAttributes() { Order = 100 }));
+                CameraMaxRateHz               = Config.Bind(category, "Camera Max Rate (Hz)", 18, new ConfigDescription("Maximum brightness camera render rate (Hz) when Throttle Camera is enabled (0 = uncapped in darkness). Default 18 Hz completes 3 full 6-angle sweeps per second while moving or reacting to light/pose changes.", new AcceptableValueRange<int>(0, 60), new ConfigurationManagerAttributes() { Order = 99 }));
+                CameraIdleRateHz              = Config.Bind(category, "Camera Idle Rate (Hz)", 6, new ConfigDescription("Brightness camera render rate (Hz) when Throttle Camera is enabled and the player is stationary with stable pose and lights. Default 6 Hz completes 1 full 6-angle sweep per second.", new AcceptableValueRange<int>(1, 30), new ConfigurationManagerAttributes() { Order = 98 }));
+                DarknessImpactScaleOffset     = Config.Bind(category, "Darkness Impact Offset", 0.5f, new ConfigDescription("Scale how much slower AI notices players due to darkness. If That's Lit changes bot reaction from 1s to 3s, setting to 100% will make it 5s (double from 50%). Be careful when increasing this as it can easily break combat balance.", new AcceptableValueRange<float>(0f, 1.0f), new ConfigurationManagerAttributes() { Order = 95 }));
+                BrightnessImpactScaleOffset   = Config.Bind(category, "Brightness Impact Offset", 0.5f, new ConfigDescription("Scale how much faster AI notices players due to brightness. If That's Lit changes bot reaction from 3s to 2s, setting to 100% will make it 1s (double from 50%; will not go below 50% of original). Be careful when increasing this as it can easily break combat balance.", new AcceptableValueRange<float>(0f, 1.0f), new ConfigurationManagerAttributes() { Order = 94 }));
+                ExtraVisionDistanceScale      = Config.Bind(category, "Extra Vision Distance Scale", 1f, new ConfigDescription("Scale how much further AI notices players under some circumstances. This is designed to compensate low night vision distance from SAIN; you may want to set this to 0 if you don't run SAIN.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 93 }));
+                EnableFactoryNight            = Config.Bind(category, "Factory (Night)", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableLighthouse              = Config.Bind(category, "Lighthouse", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableShoreline               = Config.Bind(category, "Shoreline", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableReserve                 = Config.Bind(category, "Reserve", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableWoods                   = Config.Bind(category, "Woods", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableInterchange             = Config.Bind(category, "Interchange", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableCustoms                 = Config.Bind(category, "Customs", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableStreets                 = Config.Bind(category, "Streets", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                EnableGroundZero              = Config.Bind(category, "Ground Zero", true, "Enable darkness/brightness on the map. This config is used on raid start.");
+                // EnableLab                  = Config.Bind(category, "Lab", false, "Enable darkness/brightness on the map.");
+                VolumetricLightRenderer       = Config.Bind(category, "Observe Volumetric Lights", true, "Let Brightness Module react to volumetric lights. Disable this if it causes issues. Requires a game restart to take effect.");
 
-            category = "3. Encountering Patch";
-            EnabledEncountering = Config.Bind(category,
-                                              "Enable",
-                                              true,
-                                              new ConfigDescription("Enable the module. Encountering Patch nerfs bot reaction at the moment they see a player, especially when they are sprinting.", null, new ConfigurationManagerAttributes() { Order = 100 }));
+                category = "3. Encountering Patch";
+                EnabledEncountering = Config.Bind(category,
+                                                  "Enable",
+                                                  true,
+                                                  new ConfigDescription("Enable the module. Encountering Patch nerfs bot reaction at the moment they see a player, especially when they are sprinting.", null, new ConfigurationManagerAttributes() { Order = 100 }));
 
-            category = "4. Grasses & Foliage";
-            EnabledGrasses           = Config.Bind(category, "Enable Grasses", true, new ConfigDescription("Enable the module. Allows grasses to block bot vision.", null, new ConfigurationManagerAttributes() { Order = 100 }));
-            EnabledFoliage           = Config.Bind(category, "Enable Foliage", true, new ConfigDescription("Enable the module. Allows foliage to distract distant bots.", null, new ConfigurationManagerAttributes() { Order = 99 }));
-            EnabledBushRatting       = Config.Bind(category, "Enable Bush Ratting", true, new ConfigDescription("Enable close-range bush concealment. Allows hiding inside dense foliage to let nearby bots overlook you depending on pose and foliage type.", null, new ConfigurationManagerAttributes() { Order = 98 }));
-            FoliageImpactScale       = Config.Bind(category,
-                                                   "Foliage Impact Scale",
-                                                   1f,
-                                                   new ConfigDescription("Scale the strength of extra chance to be overlooked by faraway bots from sneaking around foliage.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 97 }));
-            EnableFoliageSpatialGrid = Config.Bind(category, "Foliage Spatial Grid", true, new ConfigDescription("Pre-index static map foliage colliders into an in-memory 2D spatial broadphase on first foliage query to skip Physics.OverlapSphereNonAlloc when no static foliage is nearby (runs exact PhysX on contact). Disable if a mod dynamically spawns or moves foliage colliders mid-raid.", null, new ConfigurationManagerAttributes() { Order = 96 }));
+                category = "4. Grasses & Foliage";
+                EnabledGrasses           = Config.Bind(category, "Enable Grasses", true, new ConfigDescription("Enable the module. Allows grasses to block bot vision.", null, new ConfigurationManagerAttributes() { Order = 100 }));
+                EnabledFoliage           = Config.Bind(category, "Enable Foliage", true, new ConfigDescription("Enable the module. Allows foliage to distract distant bots.", null, new ConfigurationManagerAttributes() { Order = 99 }));
+                EnabledBushRatting       = Config.Bind(category, "Enable Bush Ratting", true, new ConfigDescription("Enable close-range bush concealment. Allows hiding inside dense foliage to let nearby bots overlook you depending on pose and foliage type.", null, new ConfigurationManagerAttributes() { Order = 98 }));
+                FoliageImpactScale       = Config.Bind(category,
+                                                       "Foliage Impact Scale",
+                                                       1f,
+                                                       new ConfigDescription("Scale the strength of extra chance to be overlooked by faraway bots from sneaking around foliage.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 97 }));
+                EnableFoliageSpatialGrid = Config.Bind(category, "Foliage Spatial Grid", true, new ConfigDescription("Pre-index static map foliage colliders into an in-memory 2D spatial broadphase on first foliage query to skip Physics.OverlapSphereNonAlloc when no static foliage is nearby (runs exact PhysX on contact). Disable if a mod dynamically spawns or moves foliage colliders mid-raid.", null, new ConfigurationManagerAttributes() { Order = 96 }));
 
-            category = "5. Tweaks";
-            EnableMovementImpact           = Config.Bind(category, "Movement Impact", true, "Should sprinting bots spot players slower & should moving (esp. sprinting) players get spotted slightly faster. This option is provided because SAIN includes a similar (player-side only) feature.");
-            EnableSimFreeLook              = Config.Bind(category, "Bot Simulated Free Look", true, "Should bots randomly focus on certain angles in front, just like a human player scanning around. Makes bot vision reaction slower or faster depending on how close you are relative to their focus direction.");
-            EnableBodyPartsRecognition     = Config.Bind(category, "Body Parts Recognition", true, "Should bots fail to recognize the player when the player exposes fewer body parts. The fewer parts seen, the greater the chance bots fail to react.");
-            EnableNearestBotSteering       = Config.Bind(category, "Nearest Bot Steering", true, "Should the nearest bot be steered to look sideways or toward the player when very close. Makes bots less vulnerable around corners or while moving straight forward.");
-            EnableExtraFlashLightReaction  = Config.Bind(category, "Extra Flashlight Reaction", true, "Should bots react faster when they can see the player's light shining directly at them, or randomly react faster when seeing it shine elsewhere.");
-            FinalImpactScaleDelaying       = Config.Bind(category,
-                                                         "Final Impact Scale (Slower)",
-                                                         1f,
-                                                         new ConfigDescription("Scale how much slower bots react because of the mod. 0% = use the original value. *Carefully* adjust this to balance your game to your liking.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 98 }));
-            FinalImpactScaleFastening      = Config.Bind(category,
-                                                         "Final Impact Scale (Faster)",
-                                                         1f,
-                                                         new ConfigDescription("Scale how much faster bots react because of the mod. 0% = use the original value. *Carefully* adjust this to balance your game to your liking.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 97 }));
-            FinalOffset                    = Config.Bind(category,
-                                                         "Final Offset",
-                                                         0f,
-                                                         new ConfigDescription("(Not recommended because it's easy to mess up the balance; try Final Impact Scale first.) Modify the final 'time to be seen' seconds. Positive means AIs react slower and vice versa. Applied after Final Impact Scale.", new AcceptableValueRange<float>(-5f, 5f)));
-            AlternativeReactionFluctuation = Config.Bind(category, "Alternative Reaction Fluctuation", true, "If Brightness module is disabled, introduce a slight fluctuation to bot reaction time, so rarely you may get lucky or unlucky.");
+                category = "5. Tweaks";
+                EnableMovementImpact           = Config.Bind(category, "Movement Impact", true, "Should sprinting bots spot players slower & should moving (esp. sprinting) players get spotted slightly faster. This option is provided because SAIN includes a similar (player-side only) feature.");
+                EnableSimFreeLook              = Config.Bind(category, "Bot Simulated Free Look", true, "Should bots randomly focus on certain angles in front, just like a human player scanning around. Makes bot vision reaction slower or faster depending on how close you are relative to their focus direction.");
+                EnableBodyPartsRecognition     = Config.Bind(category, "Body Parts Recognition", true, "Should bots fail to recognize the player when the player exposes fewer body parts. The fewer parts seen, the greater the chance bots fail to react.");
+                EnableNearestBotSteering       = Config.Bind(category, "Nearest Bot Steering", true, "Should the nearest bot be steered to look sideways or toward the player when very close. Makes bots less vulnerable around corners or while moving straight forward.");
+                EnableExtraFlashLightReaction  = Config.Bind(category, "Extra Flashlight Reaction", true, "Should bots react faster when they can see the player's light shining directly at them, or randomly react faster when seeing it shine elsewhere.");
+                FinalImpactScaleDelaying       = Config.Bind(category,
+                                                             "Final Impact Scale (Slower)",
+                                                             1f,
+                                                             new ConfigDescription("Scale how much slower bots react because of the mod. 0% = use the original value. *Carefully* adjust this to balance your game to your liking.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 98 }));
+                FinalImpactScaleFastening      = Config.Bind(category,
+                                                             "Final Impact Scale (Faster)",
+                                                             1f,
+                                                             new ConfigDescription("Scale how much faster bots react because of the mod. 0% = use the original value. *Carefully* adjust this to balance your game to your liking.", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes() { Order = 97 }));
+                FinalOffset                    = Config.Bind(category,
+                                                             "Final Offset",
+                                                             0f,
+                                                             new ConfigDescription("(Not recommended because it's easy to mess up the balance; try Final Impact Scale first.) Modify the final 'time to be seen' seconds. Positive means AIs react slower and vice versa. Applied after Final Impact Scale.", new AcceptableValueRange<float>(-5f, 5f)));
+                AlternativeReactionFluctuation = Config.Bind(category, "Alternative Reaction Fluctuation", true, "If Brightness module is disabled, introduce a slight fluctuation to bot reaction time, so rarely you may get lucky or unlucky.");
 
-            category = "6. Info";
-            ScoreInfo            = Config.Bind(category, "Lighting Info", true, new ConfigDescription("Display lighting meter.", null));
-            WeatherInfo          = Config.Bind(category, "Weather Info", true, new ConfigDescription("Clear/Cloudy indicator.", null));
-            EquipmentInfo        = Config.Bind(category, "Equipment Info", true, new ConfigDescription("Enabled lights/lasers indicator.", null));
-            FoliageInfo          = Config.Bind(category, "Foliage Info", true, new ConfigDescription("A rough rating of surrounding foliage.", null));
-            TerrainInfo          = Config.Bind(category, "Terrain Info", true,
-                                               new ConfigDescription("A hint about surrounding grasses. Only grasses in the direction of the bot doing a vision check are applied along with other dynamic factors, so this only gives a rough idea of how dense the surrounding grasses are.", null));
-            HideMapTip           = Config.Bind(category, "Hide Map Tip", false, new ConfigDescription("Hide the reminder about disabled Brightness module.", null));
-            InfoOffset           = Config.Bind(category, "InfoOffset", 0,
-                                               new ConfigDescription("Vertical offset from the top.", new AcceptableValueRange<int>(0, 7)));
-            InfoFontSizeOverride = Config.Bind(category, "Info Font Size Override", 0,
-                                               new ConfigDescription("Override HUD info font size (0 = automatic).", new AcceptableValueRange<int>(0, 32)));
+                category = "6. Info";
+                ScoreInfo            = Config.Bind(category, "Lighting Info", true, new ConfigDescription("Display lighting meter.", null));
+                WeatherInfo          = Config.Bind(category, "Weather Info", true, new ConfigDescription("Clear/Cloudy indicator.", null));
+                EquipmentInfo        = Config.Bind(category, "Equipment Info", true, new ConfigDescription("Enabled lights/lasers indicator.", null));
+                FoliageInfo          = Config.Bind(category, "Foliage Info", true, new ConfigDescription("A rough rating of surrounding foliage.", null));
+                TerrainInfo          = Config.Bind(category, "Terrain Info", true,
+                                                   new ConfigDescription("A hint about surrounding grasses. Only grasses in the direction of the bot doing a vision check are applied along with other dynamic factors, so this only gives a rough idea of how dense the surrounding grasses are.", null));
+                HideMapTip           = Config.Bind(category, "Hide Map Tip", false, new ConfigDescription("Hide the reminder about disabled Brightness module.", null));
+                InfoOffset           = Config.Bind(category, "InfoOffset", 0,
+                                                   new ConfigDescription("Vertical offset from the top.", new AcceptableValueRange<int>(0, 7)));
+                InfoFontSizeOverride = Config.Bind(category, "Info Font Size Override", 0,
+                                                   new ConfigDescription("Override HUD info font size (0 = automatic).", new AcceptableValueRange<int>(0, 32)));
 
-            category = "7. Performance";
-            ResLevel       = Config.Bind(category, "Resolution Level", 2,
-                                         new ConfigDescription("Resolution of the observed image by the observer camera; higher level means somewhat higher accuracy at additional CPU cost. Level 1 -> 32x32, Level 2 -> 64x64... This config is used on raid start.", new AcceptableValueRange<int>(1, 4)));
-            FoliageSamples = Config.Bind(category, "Foliage Samples", 1,
-                                         new ConfigDescription("How many foliage objects to check between you and bots; increasing this allows nearby foliage to affect multiple bots from different directions. Slight CPU impact. This config is used on raid start.", new AcceptableValueRange<int>(1, 5)));
+                category = "7. Performance";
+                ResLevel       = Config.Bind(category, "Resolution Level", 2,
+                                             new ConfigDescription("Resolution of the observed image by the observer camera; higher level means somewhat higher accuracy at additional CPU cost. Level 1 -> 32x32, Level 2 -> 64x64... This config is used on raid start.", new AcceptableValueRange<int>(1, 4)));
+                FoliageSamples = Config.Bind(category, "Foliage Samples", 1,
+                                             new ConfigDescription("How many foliage objects to check between you and bots; increasing this allows nearby foliage to affect multiple bots from different directions. Slight CPU impact. This config is used on raid start.", new AcceptableValueRange<int>(1, 5)));
 
-            category = "8. Debug";
-            DebugInfo       = Config.Bind(category, "Debug Info (Expensive)", false, "Display detailed diagnostic overlays on the HUD.");
-            DebugTexture    = Config.Bind(category, "Debug Texture", false, new ConfigDescription("Display the raw brightness observer camera texture on the HUD.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
-            EnableHideout   = Config.Bind(category, "Hideout", false, "Enable darkness/brightness in the Hideout. This config is used on load.");
-            EnableBenchmark = Config.Bind(category, "Benchmark", false, "Display per-module frame time benchmarks. Requires Debug Info (Expensive) to be enabled.");
-            DebugTerrain    = Config.Bind(category, "Debug Terrain", false, new ConfigDescription("Log detailed terrain grass sampling diagnostics.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
-            DebugCompat     = Config.Bind(category, "Debug Compat", false, new ConfigDescription("Log loaded *.thatslitcompat.json files and parsed templates/entries.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
-            DebugProxy      = Config.Bind(category, "Debug Proxy", false, new ConfigDescription("Log Fika/sync proxy player lighting updates.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
+                category = "8. Debug";
+                DebugInfo       = Config.Bind(category, "Debug Info (Expensive)", false, "Display detailed diagnostic overlays on the HUD.");
+                DebugTexture    = Config.Bind(category, "Debug Texture", false, new ConfigDescription("Display the raw brightness observer camera texture on the HUD.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
+                EnableHideout   = Config.Bind(category, "Hideout", false, "Enable darkness/brightness in the Hideout. This config is used on load.");
+                EnableBenchmark = Config.Bind(category, "Benchmark", false, "Display per-module frame time benchmarks. Requires Debug Info (Expensive) to be enabled.");
+                DebugTerrain    = Config.Bind(category, "Debug Terrain", false, new ConfigDescription("Log detailed terrain grass sampling diagnostics.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
+                DebugCompat     = Config.Bind(category, "Debug Compat", false, new ConfigDescription("Log loaded *.thatslitcompat.json files and parsed templates/entries.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
+                DebugProxy      = Config.Bind(category, "Debug Proxy", false, new ConfigDescription("Log Fika/sync proxy player lighting updates.", null, new ConfigurationManagerAttributes() { IsAdvanced = true }));
 
-            category = "9. Balance";
-            IncludeBosses         = Config.Bind(category, "Include Bosses", false, "Should all features from this mod work for bosses. Makes bosses EASY.");
-            PMCOnlyMode           = Config.Bind(category, "PMC Only Mode", false, "If enabled, the mod only affects PMCs.");
-            EnableEquipmentCheck  = Config.Bind(category, "Equipment Check", true, "Whether the mod checks your equipment. Disabling this stops lights/lasers detection and makes stealth EASY.");
-            ForceBlindFireScatter = Config.Bind(category, "Force Blind Fire Scatter", true, "Force a random scatter on bot blind firing, scaled by distance.");
+                category = "9. Balance";
+                IncludeBosses         = Config.Bind(category, "Include Bosses", false, "Should all features from this mod work for bosses. Makes bosses EASY.");
+                PMCOnlyMode           = Config.Bind(category, "PMC Only Mode", false, "If enabled, the mod only affects PMCs.");
+                EnableEquipmentCheck  = Config.Bind(category, "Equipment Check", true, "Whether the mod checks your equipment. Disabling this stops lights/lasers detection and makes stealth EASY.");
+                ForceBlindFireScatter = Config.Bind(category, "Force Blind Fire Scatter", true, "Force a random scatter on bot blind firing, scaled by distance.");
+
+                _darknessImpactScale = DarknessImpactScaleOffset.Value * 2f;
+                DarknessImpactScaleOffset.SettingChanged += (_, __) => _darknessImpactScale = DarknessImpactScaleOffset.Value * 2f;
+                _brightnessImpactScale = BrightnessImpactScaleOffset.Value * 2f;
+                BrightnessImpactScaleOffset.SettingChanged += (_, __) => _brightnessImpactScale = BrightnessImpactScaleOffset.Value * 2f;
+
+                DebugInfo.SettingChanged += (_, __) => RefreshBenchmarkState();
+                EnableBenchmark.SettingChanged += (_, __) => RefreshBenchmarkState();
+                RefreshBenchmarkState();
+            }
+            finally
+            {
+                Config.SaveOnConfigSet = prevSaveOnConfigSet;
+                if (prevSaveOnConfigSet)
+                    Config.Save();
+            }
         }
 
         public static ConfigEntry<bool> ScoreInfo { get; private set; }
@@ -295,8 +335,10 @@ namespace ThatsLit
         public static ConfigEntry<bool> AlternativeReactionFluctuation { get; private set; }
         public static ConfigEntry<float> DarknessImpactScaleOffset { get; private set; }
         public static ConfigEntry<float> BrightnessImpactScaleOffset { get; private set; }
-        public static float DarknessImpactScale => (DarknessImpactScaleOffset?.Value ?? 0f) * 2f;
-        public static float BrightnessImpactScale => (BrightnessImpactScaleOffset?.Value ?? 0f) * 2f;
+        private static float _darknessImpactScale;
+        private static float _brightnessImpactScale;
+        public static float DarknessImpactScale => _darknessImpactScale;
+        public static float BrightnessImpactScale => _brightnessImpactScale;
         public static ConfigEntry<float> ExtraVisionDistanceScale { get; private set; }
         public static ConfigEntry<float> FinalOffset { get; private set; }
         public static ConfigEntry<float> FinalImpactScaleDelaying { get; private set; }
