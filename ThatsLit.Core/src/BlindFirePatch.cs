@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using UnityEngine;
 using EFT;
 using HarmonyLib;
@@ -9,17 +10,39 @@ namespace ThatsLit.Patches.Vision
 {
     public class BlindFirePatch : ModulePatch
     {
-        private sealed class ScatterState
+        public sealed class ScatterState
         {
             public Vector3 cachedUnitOffset;
             public float nextResampleTime;
             public Vector3 lastAppliedOffset;
             public Vector3 lastAppliedPoint;
-            public bool hasAppliedOffset;
+            private int _applied;
+
+            public void MarkApplied()
+            {
+                if (Interlocked.Exchange(ref _applied, 1) == 0)
+                    Interlocked.Increment(ref _activeAppliedCount);
+            }
+
+            public bool TryClearApplied()
+            {
+                if (Interlocked.Exchange(ref _applied, 0) != 0)
+                {
+                    Interlocked.Decrement(ref _activeAppliedCount);
+                    return true;
+                }
+                return false;
+            }
+
+            ~ScatterState()
+            {
+                TryClearApplied();
+            }
         }
 
         private static readonly ConditionalWeakTable<BotAimingData, ScatterState> _scatterStates
             = new ConditionalWeakTable<BotAimingData, ScatterState>();
+        private static int _activeAppliedCount;
 
         private static bool IsFinite(Vector3 v)
         {
@@ -36,35 +59,44 @@ namespace ThatsLit.Patches.Vision
         }
 
         [PatchPrefix]
-        public static void Prefix(BotAimingData __instance)
+        public static void Prefix(BotAimingData __instance, out ScatterState __state)
         {
-            if (__instance == null)
+            __state = null;
+            if (__instance == null || Volatile.Read(ref _activeAppliedCount) <= 0)
                 return;
 
-            if (_scatterStates.TryGetValue(__instance, out var state) && state.hasAppliedOffset)
+            if (_scatterStates.TryGetValue(__instance, out var state))
             {
-                Vector3 prevOffset = state.lastAppliedOffset;
-                Vector3 prevPoint = state.lastAppliedPoint;
-                state.hasAppliedOffset = false;
-                state.lastAppliedOffset = Vector3.zero;
-                state.lastAppliedPoint = Vector3.zero;
-
-                if (IsFinite(__instance._endTargetPoint)
-                 && IsFinite(prevOffset)
-                 && IsFinite(prevPoint)
-                 && (__instance._endTargetPoint - prevPoint).sqrMagnitude <= 1e-6f)
+                __state = state;
+                if (state.TryClearApplied())
                 {
-                    __instance._endTargetPoint -= prevOffset;
+                    Vector3 prevOffset = state.lastAppliedOffset;
+                    Vector3 prevPoint = state.lastAppliedPoint;
+                    state.lastAppliedOffset = Vector3.zero;
+                    state.lastAppliedPoint = Vector3.zero;
+
+                    if (IsFinite(__instance._endTargetPoint)
+                     && IsFinite(prevOffset)
+                     && IsFinite(prevPoint)
+                     && (__instance._endTargetPoint - prevPoint).sqrMagnitude <= 1e-6f)
+                    {
+                        __instance._endTargetPoint -= prevOffset;
+                    }
                 }
             }
         }
 
         [PatchPostfix]
-        public static void Postfix(BotAimingData __instance, BotOwner ____owner)
+        public static void Postfix(BotAimingData __instance, BotOwner ____owner, ScatterState __state)
         {
             if (!ThatsLitPlugin.EnabledMod.Value) return;
             if (!ThatsLitPlugin.ForceBlindFireScatter.Value) return;
             if (__instance == null || ____owner == null || ____owner.IsDead) return;
+
+            Player botPlayer = ____owner.GetPlayer;
+            if (botPlayer == null
+             || (botPlayer.HandsController as Player.FirearmController)?.Blindfire != true)
+                return;
 
             var role = ____owner.Profile?.Info?.Settings?.Role;
             if (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(role))
@@ -75,21 +107,16 @@ namespace ThatsLit.Patches.Vision
             ThatsLitPlugin.swBlindFireScatter.MaybeResume();
             try
             {
-                Player botPlayer = ____owner.GetPlayer;
-                if (botPlayer == null
-                 || (botPlayer.HandsController as Player.FirearmController)?.Blindfire != true)
-                    return;
-
                 Vector3 currentBase = __instance._endTargetPoint;
                 Vector3 botPos = botPlayer.Position;
                 if (!IsFinite(currentBase) || !IsFinite(botPos))
                     return;
 
-                var state = _scatterStates.GetOrCreateValue(__instance);
-
                 float dis = Vector3.Distance(currentBase, botPos);
                 if (float.IsNaN(dis) || float.IsInfinity(dis) || dis <= 1e-4f)
                     return;
+
+                var state = __state ?? _scatterStates.GetOrCreateValue(__instance);
 
                 float now = Time.time;
                 if (now >= state.nextResampleTime)
@@ -109,7 +136,7 @@ namespace ThatsLit.Patches.Vision
                 __instance._endTargetPoint = candidate;
                 state.lastAppliedOffset = offset;
                 state.lastAppliedPoint = candidate;
-                state.hasAppliedOffset = true;
+                state.MarkApplied();
                 __instance.UpdateLookDir();
             }
             finally
