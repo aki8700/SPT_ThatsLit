@@ -27,6 +27,14 @@ In vanilla Tarkov, bots see through pitch darkness inside their vision range and
 - **Grass and foliage concealment**: Dense terrain grass and nearby bushes or trees reduce detection chance, especially at range or when you crouch or go prone.
 - **Human-like recognition and surprise delays**: Per-part sight checks, simulated gaze focus, and first-encounter delays prevent instant lock-ons when bots face away, sprint, or catch only a partial silhouette.
 
+#### Performance Note (Especially with Fika)
+
+That's Lit has a reputation for being heavy, but with **Fika** (especially on a **Fika client** or **Fika Headless** setup), client FPS drop is very low:
+
+- **Bot vision stays off your game client**: When a Fika host or Headless instance runs the bots, That's Lit's bot vision checks run there rather than on your client, while Headless skips GPU camera rendering automatically.
+- **Only your own player is sampled**: Each Fika client runs the brightness camera and grass sampling only for the local player and syncs compact scores through `ThatsLit.Sync`. Remote players use proxy scores instead of local cameras or terrain sampling.
+- **Built-in port optimizations**: **Foliage Spatial Grid** (on by default), reused GPU readback buffers, and optional **2. Darkness / Brightness > Throttle Camera** keep client sampling overhead low. See the **SPT 4.1 Port & Performance** tab for details.
+
 #### Understanding the HUD
 
 Under **F12 > That's Lit > 6. Info**, five HUD elements are enabled by default (plus **InfoOffset** and **Info Font Size Override** for layout):
