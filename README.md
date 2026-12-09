@@ -15,7 +15,7 @@
 
 - **SPT**: `4.1.x` (built & tested on SPT `4.1.6` / EFT `0.16.9.5.40743`)
 - **SAIN**: `4.5.x` (optional, recommended)
-- **Fika / Headless (Optional)**: Fika `2.4.x` + Fika Headless `1.5.x` via the included `ThatsLit.Sync` addon
+- **Fika / Headless (Optional)**: Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon download
 
 ---
 
@@ -33,10 +33,13 @@
 - Syncs both **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) from clients to the host/headless so bots react accurately to every player in Co-op and Headless raids.
 - Headless (`-batchmode`) skips GPU camera rendering automatically while keeping local foliage checks and synced brightness/terrain scores active for bots.
 
+### Packaging (`1.4100.6`)
+- The archive now extracts directly into the SPT root. `README.md` and `LICENSE` live in `BepInEx\plugins\ThatsLit\`, and Fika Sync is a separate addon archive instead of an `Optional_Fika_Sync` folder.
+
 ### Stability & Polish (`1.4100.4`–`1.4100.5`)
 - Isolated optional SAIN and COMET compatibility hooks in individual exception guards so a third-party update cannot prevent That's Lit from loading, and hardened startup/lifecycle checks (`IsInitialized`, cached `IsBatchMode`, and 64-bit `ModVersionComparable`).
 - Unified BepInEx logging under a single `"That's Lit"` source without per-log stack-trace overhead, improved benchmark timing to sub-millisecond precision, and prevented repeated stopwatch warning toasts.
-- Cleaned up F12 configuration descriptions, ordering, and ranges (including removing the duplicate `Bot Look Direction Tweaks` toggle in favor of `Nearest Bot Steering` and updating the missing-Sync notice to point to the bundled `Optional_Fika_Sync` folder).
+- Cleaned up F12 configuration descriptions, ordering, and ranges (including removing the duplicate `Bot Look Direction Tweaks` toggle in favor of `Nearest Bot Steering` and updating the missing-Sync notice to point to the separate Sync addon download).
 
 ### Performance improvements
 
@@ -51,15 +54,16 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ## Installation
 
 ### Single-Player (Solo SPT 4.1.x)
-1. Download the release archive (`ThatsLit_1.4100.5_SPT4.1.zip`).
+1. Download the release archive (`ThatsLit_1.4100.6_SPT4.1.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).
 
 ### Fika Co-op / Local Headless (Optional)
 1. Install `ThatsLit.Core` as above on **both** the client(s) and the host / Headless client.
-2. Also copy `Optional_Fika_Sync\BepInEx\plugins\ThatsLit\ThatsLit.Sync.dll` into `BepInEx\plugins\ThatsLit\` on **both** the client(s) and the host / Headless client.
-   - *(Solo players without Fika do **not** need `ThatsLit.Sync.dll`.)*
+2. Also download the separate addon (`ThatsLitSync_<version>_Fika2.4.zip`, same version as the main archive) and extract it into your SPT root directory the same way, on **both** the client(s) and the host / Headless client.
+   - It adds `BepInEx\plugins\ThatsLit\ThatsLit.Sync.dll` next to `ThatsLit.Core.dll`.
+   - *(Solo players without Fika do **not** need the Sync addon.)*
 
 ---
 

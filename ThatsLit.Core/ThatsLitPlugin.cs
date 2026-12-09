@@ -28,7 +28,7 @@ namespace ThatsLit
         public const int TarkovVersion = 40743;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "That's Lit";
-        public const string ModVersion = "1.4100.5";
+        public const string ModVersion = "1.4100.6";
         public const string SPTGUID = "com.SPT.core";
         public const string SPTVersion = "4.1.0";
         private static long modVersionComparable;
@@ -139,7 +139,7 @@ namespace ThatsLit
                 && EnabledLighting.Value
                 && !Chainloader.PluginInfos.ContainsKey("bastudio.thatslit.sync"))
                 {
-                    string message = "[That's Lit] Fika detected, but That's Lit Sync is not installed. Copy Optional_Fika_Sync\\BepInEx\\plugins\\ThatsLit\\ThatsLit.Sync.dll from the release archive into BepInEx\\plugins\\ThatsLit\\ so lighting and grass concealment sync properly without losing extra FPS per player.";
+                    string message = "[That's Lit] Fika detected, but That's Lit Sync is not installed. Download the separate That's Lit Sync addon (ThatsLitSync_*_Fika2.4.zip) and extract it into your SPT root folder so lighting and grass concealment sync properly without losing extra FPS per player.";
                     Utility.SafeWarningNotification(message, EFT.Communications.ENotificationDurationType.Infinite);
                     Logger.LogError(message);
                 }

@@ -100,7 +100,7 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 #### Supported Versions
 - **SPT**: `4.1.x` (built & tested on SPT `4.1.6` / EFT `0.16.9.5.40743`)
 - **SAIN**: `4.5.x` (optional, recommended)
-- **Fika / Headless**: Optional Fika `2.4.x` + Fika Headless `1.5.x` via included `ThatsLit.Sync`
+- **Fika / Headless**: Optional Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon
 
 #### What Changed in This SPT 4.1.x Port
 - **EFT `0.16.9.5.40743` & SAIN `4.5.x` Compatibility**:
@@ -111,10 +111,11 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 - **Optional Fika `2.4.x` + Headless `1.5.x` Support (`ThatsLit.Sync`)**:
   - Full client-to-host synchronization of **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib.
   - Headless (`-batchmode`) automatically bypasses GPU camera creation while keeping foliage and synced client brightness/grass scores active for bots.
+- **Packaging (`1.4100.6`)**: The archive now extracts directly into the SPT root. `README.md` and `LICENSE` live in `BepInEx\plugins\ThatsLit\`, and Fika Sync is a separate addon archive instead of an `Optional_Fika_Sync` folder.
 - **Stability & Polish (`1.4100.4`–`1.4100.5`)**:
   - Isolated optional SAIN and COMET compatibility hooks in individual exception guards so third-party updates cannot break plugin load, and hardened startup/lifecycle checks (`IsInitialized`, cached `IsBatchMode`, and 64-bit `ModVersionComparable`).
   - Unified BepInEx logging under a single `"That's Lit"` source without per-log stack-trace overhead, upgraded benchmark timing to sub-millisecond precision, and prevented repeated stopwatch warning toasts.
-  - Cleaned up F12 configuration descriptions, ordering, and ranges (including removing the duplicate `Bot Look Direction Tweaks` toggle in favor of `Nearest Bot Steering` and updating the missing-Sync notice to reference the bundled `Optional_Fika_Sync` folder).
+  - Cleaned up F12 configuration descriptions, ordering, and ranges (including removing the duplicate `Bot Look Direction Tweaks` toggle in favor of `Nearest Bot Steering` and updating the missing-Sync notice to reference the separate Sync addon download).
 
 #### Performance improvements
 
@@ -127,19 +128,19 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ### Installation & Fika
 
 #### Single-Player (Solo SPT 4.1.x)
-1. Download **`ThatsLit_1.4100.5_SPT4.1.zip`**.
+1. Download **`ThatsLit_1.4100.6_SPT4.1.zip`**.
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.
 4. If using the brightness module, enable **Throttle Camera** to limit camera renders. With COMET, choose the lighting settings in the **COMET** tab.
 
-> **Solo players do NOT need `ThatsLit.Sync.dll`.** Leave the `Optional_Fika_Sync` folder untouched so BepInEx doesn't warn about missing Fika dependencies.
+> **Solo players do NOT need the Fika Sync addon.** It is a separate download and is not included in this archive.
 
 {.is-info}
 
 #### Fika Co-op & Local Headless (Optional)
 1. Install `BepInEx\plugins\ThatsLit\` (from step 2 above) on **both** all clients and the host / Headless instance.
-2. Copy **`Optional_Fika_Sync\BepInEx\plugins\ThatsLit\ThatsLit.Sync.dll`** into `BepInEx\plugins\ThatsLit\` on **both** all clients and the host / Headless instance (so `ThatsLit.Core.dll` and `ThatsLit.Sync.dll` sit side by side).
+2. Download the separate **That's Lit Sync** addon (`ThatsLitSync_<version>_Fika2.4.zip`, same version as the main archive) and extract it into your SPT root folder on **both** all clients and the host / Headless instance (so `ThatsLit.Core.dll` and `ThatsLit.Sync.dll` sit side by side in `BepInEx\plugins\ThatsLit\`).
 3. On Headless (`-batchmode`), GPU camera rendering is skipped automatically while bots use each client's synced brightness, synced 18-bucket prone grass concealment, and local foliage checks.
 
 #### Custom Gear Compatibility (`*.thatslitcompat.json`)
