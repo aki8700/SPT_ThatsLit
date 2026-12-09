@@ -1,7 +1,3 @@
-param(
-    [switch]$AllowMissingSync
-)
-
 $ErrorActionPreference = "Stop"
 
 $pluginFile = Join-Path $PSScriptRoot "ThatsLitPlugin.cs"
@@ -49,11 +45,9 @@ if ($packedFiles.Count -eq 0) {
     throw "No files found in $packedDir."
 }
 
-$syncDll = Join-Path $PSScriptRoot "..\ThatsLit.Sync\bin\Release\net472\ThatsLit.Sync.dll"
-$syncReadme = Join-Path $PSScriptRoot "..\ThatsLit.Sync\README_FIKA_SYNC.txt"
 $licenseFile = Join-Path $PSScriptRoot "..\LICENSE"
 $readmeFile = Join-Path $PSScriptRoot "..\README.md"
-foreach ($required in $syncReadme, $licenseFile, $readmeFile) {
+foreach ($required in $licenseFile, $readmeFile) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Missing release file: $required."
     }
@@ -70,28 +64,7 @@ try {
         Copy-Item -LiteralPath $file.FullName -Destination $coreDest -Force
     }
     Copy-Item -LiteralPath $licenseFile -Destination $coreDest -Force
-    Copy-Item -LiteralPath $licenseFile -Destination $stagingDir -Force
-    Copy-Item -LiteralPath $readmeFile -Destination $stagingDir -Force
-
-    if (Test-Path -LiteralPath $syncDll -PathType Leaf) {
-        $syncDllFullPath = (Resolve-Path -LiteralPath $syncDll).ProviderPath
-        $syncVersionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($syncDllFullPath)
-        $syncDllVersion = $syncVersionInfo.FileVersion
-        if (-not $syncDllVersion -or ($syncDllVersion -ne $version -and -not $syncDllVersion.StartsWith("$version."))) {
-            throw "Stale Sync DLL detected: expected version '$version' but $syncDllFullPath has FileVersion '$syncDllVersion'. Rebuild ThatsLit.Sync in Release configuration."
-        }
-        $syncDest = Join-Path $stagingDir "Optional_Fika_Sync\BepInEx\plugins\ThatsLit"
-        New-Item -ItemType Directory -Path $syncDest -Force | Out-Null
-        Copy-Item -LiteralPath $syncDllFullPath -Destination $syncDest -Force
-        Copy-Item -LiteralPath $syncReadme -Destination (Join-Path $stagingDir "Optional_Fika_Sync") -Force
-        Write-Host "Included Optional_Fika_Sync: $syncDllFullPath"
-    }
-    elseif ($AllowMissingSync) {
-        Write-Warning "Optional Fika Sync DLL not found at $syncDll; packaging Core only (-AllowMissingSync)."
-    }
-    else {
-        throw "Missing optional Fika Sync DLL: $syncDll. Build ThatsLit.Sync in Release configuration, or re-run with -AllowMissingSync to package Core only."
-    }
+    Copy-Item -LiteralPath $readmeFile -Destination $coreDest -Force
 
     if (Test-Path -LiteralPath $archivePath -PathType Leaf) {
         Remove-Item -LiteralPath $archivePath -Force

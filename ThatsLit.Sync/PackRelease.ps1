@@ -45,7 +45,7 @@ try {
     New-Item -ItemType Directory -Path $stagingPluginDir -Force | Out-Null
     Copy-Item -LiteralPath $assembly -Destination $stagingPluginDir -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\LICENSE") -Destination $stagingPluginDir -Force
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README_FIKA_SYNC.txt") -Destination $stagingRoot -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README_FIKA_SYNC.txt") -Destination $stagingPluginDir -Force
     # Compress-Archive on Windows PowerShell 5.1 writes "\" into entry names; write "/" explicitly.
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)
