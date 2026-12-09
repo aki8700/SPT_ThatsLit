@@ -14,11 +14,21 @@ namespace ThatsLit
 {
     public class ExtraVisibleDistancePatch : ModulePatch
     {
+        private static int _cachedFogFrame = -1;
+        private static float _cachedFogFactor;
+
         private static float GetFogFactor()
         {
+            int frame = Time.frameCount;
+            if (_cachedFogFrame == frame)
+                return _cachedFogFactor;
+
             var weather = EFT.Weather.WeatherController.Instance;
             float fog = (weather != null && weather.WeatherCurve != null) ? weather.WeatherCurve.Fog : 0f;
-            return Mathf.InverseLerp(0f, 0.35f, fog);
+            float factor = (float.IsNaN(fog) || float.IsInfinity(fog)) ? 0f : Mathf.InverseLerp(0f, 0.35f, fog);
+            _cachedFogFactor = factor;
+            _cachedFogFrame = frame;
+            return factor;
         }
 
         protected override MethodBase GetTargetMethod()
@@ -132,67 +142,56 @@ namespace ThatsLit
                     if (isNearest && player.DebugInfo != null)
                         player.DebugInfo.lastDisCompThermal = Mathf.Max(0f, compensation);
                 }
-                else if (ThatsLitPlugin.EnabledLighting.Value && look != null && player.PlayerLitScoreProfile?.HasFreshScore() == true)
+                else if (ThatsLitPlugin.EnabledLighting.Value && look != null)
                 {
-                    FrameStats frame0 = player.PlayerLitScoreProfile.frame0;
-                    if (nvgActive && frame0.ambienceScore < 0) // Base + Sun/Moon < 0
+                    float compensation = look.MIDDLE_DIST - originalDist;
+                    if (compensation > 0f && player.PlayerLitScoreProfile?.HasFreshScore() == true)
                     {
-                        float fogFactor = GetFogFactor();
-                        float scale;
-                        if (player.LightAndLaserState.IRLight || player.LightAndLaserState.IRLightSub)
-                            scale = 3.5f;
-                        else if (player.LightAndLaserState.IRLaser || player.LightAndLaserState.IRLaserSub)
-                            scale = 3f;
-                        else
-                            scale = 2.5f;
-                        scale = Mathf.Lerp(1, scale, Mathf.Clamp01(frame0.ambienceScore / -1f)); // The darker the ambience, the more effective the NVG is
-
-                        bool anyIR = player.LightAndLaserState.IRLight
-                                  || player.LightAndLaserState.IRLaser
-                                  || player.LightAndLaserState.IRLightSub
-                                  || player.LightAndLaserState.IRLaserSub;
-                        float nvgVis = Mathf.Max(player.PlayerLitScoreProfile.litScoreFactor, anyIR ? 1f : 0.35f);
-
-                        float compensation = look.MIDDLE_DIST - originalDist;
-                        if (compensation > 0)
+                        FrameStats frame0 = player.PlayerLitScoreProfile.frame0;
+                        if (nvgActive && frame0.ambienceScore < 0) // Base + Sun/Moon < 0
                         {
+                            float fogFactor = GetFogFactor();
+                            var lightState = player.LightAndLaserState;
+                            bool hasIRLight = lightState.IRLight || lightState.IRLightSub;
+                            bool hasIRLaser = lightState.IRLaser || lightState.IRLaserSub;
+                            float scale = hasIRLight ? 3.5f : (hasIRLaser ? 3f : 2.5f);
+                            scale = Mathf.Lerp(1f, scale, Mathf.Clamp01(frame0.ambienceScore / -1f)); // The darker the ambience, the more effective the NVG is
+
+                            bool anyIR = hasIRLight || hasIRLaser;
+                            float nvgVis = Mathf.Max(player.PlayerLitScoreProfile.litScoreFactor, anyIR ? 1f : 0.35f);
+
                             compensation *= 1f - fogFactor;
                             compensation *= scale;
                             compensation *= nvgVis * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
                             compensation = Mathf.Min(compensation, 100f);
                             addVisibility += compensation * UnityEngine.Random.Range(0.25f, 1f); // 0.25x~1x of extra capped at 100m
+                            if (isNearest && player.DebugInfo != null)
+                                player.DebugInfo.lastDisCompNVG = Mathf.Max(0f, compensation);
                         }
-                        if (isNearest && player.DebugInfo != null)
-                            player.DebugInfo.lastDisCompNVG = Mathf.Max(0f, compensation);
-                    }
-                    else if (!nvgActive && frame0.ambienceScore > 0) // Base + Sun/Moon > 0
-                    {
-                        float fogFactor = GetFogFactor();
-                        float compensation = look.MIDDLE_DIST - originalDist;
-                        if (compensation > 0)
+                        else if (!nvgActive && frame0.ambienceScore > 0) // Base + Sun/Moon > 0
                         {
+                            float fogFactor = GetFogFactor();
                             compensation *= 1f - fogFactor;
                             compensation *= (1f + frame0.ambienceScore / 5f) * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
                             addVisibility += compensation * UnityEngine.Random.Range(0.2f, 1f);
+                            if (isNearest && player.DebugInfo != null)
+                                player.DebugInfo.lastDisCompDay = Mathf.Max(0f, compensation);
                         }
-                        if (isNearest && player.DebugInfo != null)
-                            player.DebugInfo.lastDisCompDay = Mathf.Max(0f, compensation);
-                    }
-                    else if (!nvgActive)
-                    {
-                        float fogFactor = GetFogFactor();
-                        float litDiff = frame0.multiFrameLitScore - frame0.baseAmbienceScore; // The visibility provided by sun/moon + lightings
-                        litDiff = Mathf.InverseLerp(0, 2, litDiff);
-                        litDiff *= 1f - fogFactor;
-
-                        float compensation = look.MIDDLE_DIST - originalDist;
-                        if (compensation > 0)
+                        else if (!nvgActive)
                         {
-                            compensation *= litDiff * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
-                            addVisibility += compensation;
+                            float litDiff = frame0.multiFrameLitScore - frame0.baseAmbienceScore; // The visibility provided by sun/moon + lightings
+                            if (litDiff > 0f)
+                            {
+                                float fogFactor = GetFogFactor();
+                                litDiff = Mathf.InverseLerp(0f, 2f, litDiff);
+                                litDiff *= 1f - fogFactor;
+
+                                compensation *= litDiff * ThatsLitPlugin.ExtraVisionDistanceScale.Value;
+                                addVisibility += compensation;
+                                if (isNearest && player.DebugInfo != null)
+                                    player.DebugInfo.lastDisComp = Mathf.Max(0f, compensation);
+                            }
                         }
-                        if (isNearest && player.DebugInfo != null)
-                            player.DebugInfo.lastDisComp = Mathf.Max(0f, compensation);
                     }
                 }
 

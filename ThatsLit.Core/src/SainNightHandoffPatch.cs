@@ -88,8 +88,15 @@ namespace ThatsLit
             if (__result <= 1f || __1 == null)
                 return;
 
+            if (ThatsLitPlugin.EnabledMod?.Value != true || ThatsLitPlugin.EnabledLighting?.Value != true)
+                return;
+
             var getter = Volatile.Read(ref enemyInfoOf);
             if (getter == null)
+                return;
+
+            var info = getter(__1);
+            if (info == null || info.Person == null || info.Person.IsAI)
                 return;
 
             if (ThatsLitPlugin.DarknessImpactScaleOffset == null
@@ -98,7 +105,7 @@ namespace ThatsLit
                 || ThatsLitPlugin.FinalImpactScaleDelaying.Value <= 0f)
                 return;
 
-            if (SeenCoefPatch.AppliesBrightness(getter(__1)))
+            if (SeenCoefPatch.AppliesBrightness(info))
                 __result = 1f;
         }
     }
