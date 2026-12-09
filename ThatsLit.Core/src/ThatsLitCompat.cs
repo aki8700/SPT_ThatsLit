@@ -12,7 +12,7 @@ namespace ThatsLit
     {
         public const int MIN_COMPATIBLE_PROTOCOL = 1;
 
-        private sealed class CompatSnapshot
+        internal sealed class CompatSnapshot
         {
             public readonly Dictionary<string, ScopeTemplate> ScopeTemplates;
             public readonly Dictionary<string, Scope> Scopes;
@@ -21,6 +21,11 @@ namespace ThatsLit
             public readonly Dictionary<string, DeviceTemplate> DeviceTemplates;
             public readonly Dictionary<string, Device> Devices;
             public readonly Dictionary<string, Device> ExtraDevices;
+
+            public readonly GoggleTemplate FallbackThermalT7;
+            public readonly GoggleTemplate FallbackNvGpnvg;
+            public readonly GoggleTemplate FallbackNvMonocular;
+            public readonly GoggleTemplate FallbackNvGoggles;
 
             public CompatSnapshot(
                 Dictionary<string, ScopeTemplate> scopeTemplates,
@@ -38,6 +43,33 @@ namespace ThatsLit
                 DeviceTemplates = deviceTemplates;
                 Devices = devices;
                 ExtraDevices = extraDevices;
+
+                goggleTemplates.TryGetValue(FallbackThermalT7Name, out FallbackThermalT7);
+                goggleTemplates.TryGetValue(FallbackNvGpnvgName, out FallbackNvGpnvg);
+                goggleTemplates.TryGetValue(FallbackNvMonocularName, out FallbackNvMonocular);
+                goggleTemplates.TryGetValue(FallbackNvGogglesName, out FallbackNvGoggles);
+            }
+
+            internal bool TryResolveExtraDevice(string id, out DeviceTemplate template)
+            {
+                if (ExtraDevices.Count > 0 && ExtraDevices.TryGetValue(id, out var extra))
+                {
+                    template = extra?.ResolveTemplate(DeviceTemplates);
+                    if (template != null) return true;
+                }
+                template = null;
+                return false;
+            }
+
+            internal bool TryResolveRegularDevice(string id, out DeviceTemplate template)
+            {
+                if (Devices.Count > 0 && Devices.TryGetValue(id, out var regular))
+                {
+                    template = regular?.ResolveTemplate(DeviceTemplates);
+                    if (template != null) return true;
+                }
+                template = null;
+                return false;
             }
         }
 
@@ -63,8 +95,18 @@ namespace ThatsLit
 
 
         // Item category the game uses for night vision and thermal scopes.
-        private const string SpecialScopeParentId = "55818aeb4bdc2ddc698b456a";
+        private const string SpecialScopeParentId       = "55818aeb4bdc2ddc698b456a";
+        private const string FallbackThermalT7Name      = "vanilla_thermal_t7";
+        private const string FallbackNvGpnvgName        = "vanilla_nv_gpnvg";
+        private const string FallbackNvMonocularName    = "vanilla_nv_monocular";
+        private const string FallbackNvGogglesName      = "vanilla_nv_goggles";
+        private const string UnlistedThermalDetail      = "goggles, using vanilla_thermal_t7";
+        private const string UnlistedAnvisDetail        = "goggles, using vanilla_nv_gpnvg";
+        private const string UnlistedOldMonocularDetail = "goggles, using vanilla_nv_monocular";
+        private const string UnlistedBinocularDetail    = "goggles, using vanilla_nv_goggles";
         private static readonly ConcurrentDictionary<string, byte> reportedUnlisted = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+
+        internal static CompatSnapshot CaptureSnapshot() => Volatile.Read(ref _snapshot);
 
         /// <summary>
         /// Looks up a device ID against a single atomic snapshot, checking ExtraDevices before Devices.
@@ -76,13 +118,13 @@ namespace ThatsLit
             if (string.IsNullOrWhiteSpace(id)) return false;
 
             var snap = Volatile.Read(ref _snapshot);
-            if (snap.ExtraDevices.TryGetValue(id, out var extra) && extra?.ResolveTemplate(snap.DeviceTemplates) != null)
+            if (snap.ExtraDevices.Count > 0 && snap.ExtraDevices.TryGetValue(id, out var extra) && extra?.ResolveTemplate(snap.DeviceTemplates) != null)
             {
                 device = extra;
                 isExtra = true;
                 return true;
             }
-            if (snap.Devices.TryGetValue(id, out var regular) && regular?.ResolveTemplate(snap.DeviceTemplates) != null)
+            if (snap.Devices.Count > 0 && snap.Devices.TryGetValue(id, out var regular) && regular?.ResolveTemplate(snap.DeviceTemplates) != null)
             {
                 device = regular;
                 isExtra = false;
@@ -97,10 +139,11 @@ namespace ThatsLit
         internal static GoggleTemplate FindGoggle (NightVisionComponent goggle)
         {
             Item item = goggle?.Item;
-            if (item == null || string.IsNullOrWhiteSpace(item.StringTemplateId)) return null;
+            string templateId = item?.StringTemplateId;
+            if (string.IsNullOrWhiteSpace(templateId)) return null;
 
             var snap = Volatile.Read(ref _snapshot);
-            if (snap.Goggles.TryGetValue(item.StringTemplateId, out var listed))
+            if (snap.Goggles.Count > 0 && snap.Goggles.TryGetValue(templateId, out var listed))
             {
                 var resolved = listed?.ResolveTemplate(snap.GoggleTemplates);
                 if (resolved != null) return resolved;
@@ -108,16 +151,35 @@ namespace ThatsLit
 
             if (goggle.Template == null) return null;
 
-            string fallback = goggle.Template.Mask switch
+            string fallbackName;
+            string detail;
+            GoggleTemplate template;
+            switch (goggle.Template.Mask)
             {
-                NightVisionComponent.EMask.Thermal => "vanilla_thermal_t7",
-                NightVisionComponent.EMask.Anvis => "vanilla_nv_gpnvg",
-                NightVisionComponent.EMask.OldMonocular => "vanilla_nv_monocular",
-                NightVisionComponent.EMask.Binocular => "vanilla_nv_goggles",
-                _ => "vanilla_nv_goggles"
-            };
-            ReportUnlisted(item, $"goggles, using {fallback}");
-            snap.GoggleTemplates.TryGetValue(fallback, out var template);
+                case NightVisionComponent.EMask.Thermal:
+                    fallbackName = FallbackThermalT7Name;
+                    detail = UnlistedThermalDetail;
+                    template = snap.FallbackThermalT7;
+                    break;
+                case NightVisionComponent.EMask.Anvis:
+                    fallbackName = FallbackNvGpnvgName;
+                    detail = UnlistedAnvisDetail;
+                    template = snap.FallbackNvGpnvg;
+                    break;
+                case NightVisionComponent.EMask.OldMonocular:
+                    fallbackName = FallbackNvMonocularName;
+                    detail = UnlistedOldMonocularDetail;
+                    template = snap.FallbackNvMonocular;
+                    break;
+                default:
+                    fallbackName = FallbackNvGogglesName;
+                    detail = UnlistedBinocularDetail;
+                    template = snap.FallbackNvGoggles;
+                    break;
+            }
+            ReportUnlisted(item, templateId, detail);
+            if (template == null)
+                snap.GoggleTemplates.TryGetValue(fallbackName, out template);
             return template;
         }
 
@@ -127,14 +189,15 @@ namespace ThatsLit
         internal static ScopeTemplate FindScope (SightComponent sight)
         {
             Item item = sight?.Item;
-            if (item == null || string.IsNullOrWhiteSpace(item.StringTemplateId)) return null;
+            string templateId = item?.StringTemplateId;
+            if (string.IsNullOrWhiteSpace(templateId)) return null;
 
             var snap = Volatile.Read(ref _snapshot);
-            if (snap.Scopes.TryGetValue(item.StringTemplateId, out var listed))
+            if (snap.Scopes.Count > 0 && snap.Scopes.TryGetValue(templateId, out var listed))
                 return listed?.ResolveTemplate(snap.ScopeTemplates);
 
             if (item.Template?.ParentId == SpecialScopeParentId)
-                ReportUnlisted(item, "special scope, no night vision or thermal effect");
+                ReportUnlisted(item, templateId, "special scope, no night vision or thermal effect");
             return null;
         }
 
@@ -144,9 +207,17 @@ namespace ThatsLit
         /// </summary>
         internal static void ReportUnlisted (Item item, string detail)
         {
-            if (!IsLoaded || item == null || string.IsNullOrWhiteSpace(item.StringTemplateId)) return;
-            if (reportedUnlisted.TryAdd(item.StringTemplateId, 0))
-                Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.Template?._name ?? "unknown"} ({item.StringTemplateId}): {detail}.");
+            if (!IsLoaded || item == null) return;
+            string templateId = item.StringTemplateId;
+            if (string.IsNullOrWhiteSpace(templateId)) return;
+            ReportUnlisted(item, templateId, detail);
+        }
+
+        private static void ReportUnlisted (Item item, string templateId, string detail)
+        {
+            if (!IsLoaded || reportedUnlisted.ContainsKey(templateId)) return;
+            if (reportedUnlisted.TryAdd(templateId, 0))
+                Logger.LogWarning($"[That's Lit] No thatslitcompat entry for {item.Template?._name ?? "unknown"} ({templateId}): {detail}.");
         }
 
         private static IEnumerable<string> EnumerateCompatFilesSafe(string rootDir)
