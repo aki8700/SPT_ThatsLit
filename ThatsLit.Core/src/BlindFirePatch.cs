@@ -14,14 +14,8 @@ namespace ThatsLit.Patches.Vision
             public Vector3 cachedUnitOffset;
             public float nextResampleTime;
             public Vector3 lastAppliedOffset;
+            public Vector3 lastAppliedPoint;
             public bool hasAppliedOffset;
-        }
-
-        public struct PrefixState
-        {
-            public Vector3 baseBefore;
-            public Vector3 restoredOffset;
-            public bool hadOffset;
         }
 
         private static readonly ConditionalWeakTable<BotAimingData, ScatterState> _scatterStates
@@ -42,31 +36,31 @@ namespace ThatsLit.Patches.Vision
         }
 
         [PatchPrefix]
-        public static void Prefix(BotAimingData __instance, out PrefixState __state)
+        public static void Prefix(BotAimingData __instance)
         {
-            __state = default;
             if (__instance == null)
                 return;
 
             if (_scatterStates.TryGetValue(__instance, out var state) && state.hasAppliedOffset)
             {
                 Vector3 prevOffset = state.lastAppliedOffset;
+                Vector3 prevPoint = state.lastAppliedPoint;
                 state.hasAppliedOffset = false;
                 state.lastAppliedOffset = Vector3.zero;
+                state.lastAppliedPoint = Vector3.zero;
 
-                if (IsFinite(__instance._endTargetPoint) && IsFinite(prevOffset))
+                if (IsFinite(__instance._endTargetPoint)
+                 && IsFinite(prevOffset)
+                 && IsFinite(prevPoint)
+                 && (__instance._endTargetPoint - prevPoint).sqrMagnitude <= 1e-6f)
                 {
                     __instance._endTargetPoint -= prevOffset;
-                    __state.restoredOffset = prevOffset;
-                    __state.hadOffset = true;
                 }
             }
-
-            __state.baseBefore = __instance._endTargetPoint;
         }
 
         [PatchPostfix]
-        public static void Postfix(BotAimingData __instance, BotOwner ____owner, PrefixState __state)
+        public static void Postfix(BotAimingData __instance, BotOwner ____owner)
         {
             if (!ThatsLitPlugin.EnabledMod.Value) return;
             if (!ThatsLitPlugin.ForceBlindFireScatter.Value) return;
@@ -93,23 +87,6 @@ namespace ThatsLit.Patches.Vision
 
                 var state = _scatterStates.GetOrCreateValue(__instance);
 
-                // If UpdateEndTargetPoint did not recompute _endTargetPoint, restore the previously
-                // applied scatter offset without resampling or drifting.
-                if (currentBase == __state.baseBefore)
-                {
-                    if (__state.hadOffset)
-                    {
-                        Vector3 restored = currentBase + __state.restoredOffset;
-                        if (IsFinite(restored) && (restored - botPos).sqrMagnitude >= 1e-4f)
-                        {
-                            __instance._endTargetPoint = restored;
-                            state.lastAppliedOffset = __state.restoredOffset;
-                            state.hasAppliedOffset = true;
-                        }
-                    }
-                    return;
-                }
-
                 float dis = Vector3.Distance(currentBase, botPos);
                 if (float.IsNaN(dis) || float.IsInfinity(dis) || dis <= 1e-4f)
                     return;
@@ -131,6 +108,7 @@ namespace ThatsLit.Patches.Vision
 
                 __instance._endTargetPoint = candidate;
                 state.lastAppliedOffset = offset;
+                state.lastAppliedPoint = candidate;
                 state.hasAppliedOffset = true;
                 __instance.UpdateLookDir();
             }

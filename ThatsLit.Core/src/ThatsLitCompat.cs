@@ -332,6 +332,7 @@ namespace ThatsLit
                             }
 
                             devices[c.id] = c;
+                            extraDevices.Remove(c.id);
                             if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Device: { c.id }");
                         }
@@ -352,6 +353,7 @@ namespace ThatsLit
                                 continue;
                             }
                             extraDevices[c.id] = c;
+                            devices.Remove(c.id);
                             if (debugCompat)
                                 Logger.LogWarning($"[That's Lit Debug] Extra Device: { c.id }");
                         }

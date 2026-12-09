@@ -212,7 +212,7 @@ namespace ThatsLit
                 Color32 c = tex[index];
                 // Exact byte equivalent of (c == Color.white || c.a <= 0.5f) without the Color32 -> Color conversion:
                 // Color == is approximate (sqr diff < 1e-10) but 8-bit channels differ by >= 1/255, so only RGBA 255 matches.
-                if (c.a == 0 || (c.r & c.g & c.b & c.a) == 255)
+                if (c.a <= 127 || (c.r & c.g & c.b & c.a) == 255)
                     return;
 
                 const float Inv765 = 1f / 765f;

@@ -155,6 +155,7 @@ namespace ThatsLit.Patches.Vision
         }
 
         [HarmonyAfter("me.sol.sain")]
+        [HarmonyPriority(Priority.Low)]
         [PatchPrefix]
         public static bool PatchPrefix(EnemyInfo __instance, bool value, ref State __state)
         {
@@ -343,6 +344,7 @@ namespace ThatsLit.Patches.Vision
         // CalcGoalForBot could change the goalEnemy to the player in SetVisible()
         [PatchPostfix]
         [HarmonyAfter("me.sol.sain")]
+        [HarmonyPriority(Priority.Low)]
         public static void PatchPostfix(EnemyInfo __instance, State __state)
         {
             if (!ThatsLitPlugin.EnabledMod.Value || !ThatsLitPlugin.EnabledEncountering.Value)
@@ -415,8 +417,6 @@ namespace ThatsLit.Patches.Vision
         [HarmonyPriority(Priority.Low)]
         public static void PatchPostfix(BotAimingData __instance)
         {
-            if (!ThatsLitPlugin.EnabledMod.Value || !ThatsLitPlugin.EnabledEncountering.Value)
-                return;
             if (!ThatsLitPlugin.SAINLoaded || __instance == null || _nextAimingDelayRef == null)
                 return;
             if (!EncounteringPatch.ConsumeDelayedAimingMark(__instance))

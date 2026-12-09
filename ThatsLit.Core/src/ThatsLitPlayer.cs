@@ -198,8 +198,16 @@ namespace ThatsLit
              || prefab == null)
                 return;
 
+            if (PlayerLitScoreProfile != null && PlayerLitScoreProfile.IsProxy) return;
+
+            Transform parentTransform = null;
+            if (cam == null)
+            {
+                parentTransform = Player.Transform?.Original;
+                if (parentTransform == null) return;
+            }
+
             if (PlayerLitScoreProfile == null) PlayerLitScoreProfile = new PlayerLitScoreProfile(this);
-            if (PlayerLitScoreProfile.IsProxy) return;
 
             if (rt == null)
             {
@@ -214,8 +222,6 @@ namespace ThatsLit
 
             if (cam == null)
             {
-                var parentTransform = Player.Transform?.Original;
-                if (parentTransform == null) return;
                 cam = GameObject.Instantiate<Camera>(prefab);
                 cam.gameObject.name = "That's Lit Camera";
                 cam.transform.SetParent(parentTransform);
@@ -494,7 +500,9 @@ namespace ThatsLit
 
                 overheadHaxRating = UpdateOverheadHaxCastRating(bodyPos, overheadHaxRating);
 
-                if (PlayerLitScoreProfile == null && ThatsLitPlugin.EnabledLighting.Value)
+                if ((PlayerLitScoreProfile == null
+                  || (!PlayerLitScoreProfile.IsProxy && (cam == null || rt == null) && !Application.isBatchMode))
+                 && ThatsLitPlugin.EnabledLighting.Value)
                 {
                     MaybeEnableBrightness();
                     return;
@@ -519,7 +527,8 @@ namespace ThatsLit
                 {
                     _hasUnreadRender = false;
                     if (ThatsLitPlugin.DebugTexture.Value
-                        && display?.enabled == true
+                        && display != null
+                        && display.enabled
                         && slowRT != null
                         && Time.time >= _nextDebugCopyTime)
                     {
@@ -1036,7 +1045,7 @@ namespace ThatsLit
             {
                 return;
             }
-            if (Player.HandsController is Player.FirearmController fc)
+            if (Player.HandsController is Player.FirearmController fc && fc != null)
             {
                 var ray = new Ray(fc.FireportPosition, fc.WeaponDirection + UnityEngine.Random.insideUnitSphere / 7.5f);
                 Physics.Raycast(ray, out flashLightHit, 20, ambienceRaycastMask);
@@ -1167,8 +1176,15 @@ namespace ThatsLit
         {
             _readbackGeneration++;
             DisposeObserved();
+            ResetCameraCacheState();
             if (cam) cam.enabled = false;
             if (display) display.enabled = false;
+            if (PlayerLitScoreProfile != null)
+            {
+                PlayerLitScoreProfile.hasPendingCount = false;
+                PlayerLitScoreProfile.HasScore = false;
+                PlayerLitScoreProfile.hasAnyPixelSample = false;
+            }
         }
 
         private void OnDestroy()
@@ -1284,7 +1300,7 @@ namespace ThatsLit
 
         private void OnGUI()
         {
-            if (!ThatsLitPlugin.EnabledMod.Value || Player?.IsYourPlayer != true)
+            if (!ThatsLitPlugin.EnabledMod.Value || Player == null || !Player.IsYourPlayer)
                 return;
 
             int fontSizeOverride = ThatsLitPlugin.InfoFontSizeOverride.Value;
@@ -1334,7 +1350,7 @@ namespace ThatsLit
                 float cloud = WeatherController.Instance?.WeatherCurve?.Cloudiness ?? 0;
                 
                 if (_refreshDebugGui || infoCache1 == null)
-                    infoCache1 = $"  IMPACT: {DebugInfo.lastCalcFrom:0.000} -> {DebugInfo.lastCalcTo0:0.000} -> {DebugInfo.lastCalcTo1:0.000} -> {DebugInfo.lastCalcTo2:0.000} -> {DebugInfo.lastCalcTo3:0.000} -> {DebugInfo.lastCalcTo4:0.000} -> {DebugInfo.lastCalcTo5:0.000} -> {DebugInfo.lastCalcTo6:0.000} -> {DebugInfo.lastCalcTo7:0.000} -> {DebugInfo.lastCalcTo8:0.000}\n ({DebugInfo.lastFactor2:0.000} <- {DebugInfo.lastFactor1:0.000} <- {DebugInfo.lastScore:0.000}) AMB: {ambScoreSample:0.00} LIT: {litFactorSample:0.00} (SAMPLE)\n  AFFECTED: {DebugInfo.calced} (+{DebugInfo.calcedLastFrame})\n  ENCOUNTER: {DebugInfo.encounter}  V.HINT: { DebugInfo.vagueHint }  V.CANCEL: { DebugInfo.vagueHintCancel }  SIG.D: { DebugInfo.signalDanger }\n  LAST SHOT: { lastShotVector } { Time.time - lastShotTime:0.0}s { DebugInfo.lastEncounterShotAngleDelta }deg  -{ DebugInfo.lastEncounteringShotCutoff }x\n  LAST_PARTS: { DebugInfo.lastVisiblePartsFactor} (x9)  G.OVL: { DebugInfo.lastGlobalOverlookChance:P1}\n  V.DIS.COMP: { DebugInfo.lastDisCompThermal }(T)  { DebugInfo.lastDisCompNVG }(NVG)  { DebugInfo.lastDisCompDay }(Day)  { DebugInfo.lastDisComp }  Focus: { DebugInfo.lastNearestFocusAngleX:0.0}degX/{ DebugInfo.lastNearestFocusAngleY:0.0}degY\n  TERRAIN: { terrainScoreHintProne :0.000}/{ terrainScoreHintRegular :0.000}  3x3/5x5: { TerrainDetails?.RecentDetailCount3x3 }/{ TerrainDetails?.RecentDetailCount5x5 } (score-{ PlayerLitScoreProfile?.detailBonusSmooth:0.00})  FOLIAGE: {Foliage?.FoliageScore:0.000} ({Foliage?.FoliageCount}) (H{Foliage?.Nearest?.dis:0.00} to {Foliage?.Nearest?.name}) RAT: { DebugInfo.lastBushRat:0.00}\n  FOG: {fog:0.000} / RAIN: {rain:0.000} / CLOUD: {cloud:0.000} / TIME: {Utility.GetInGameDayTime():0.000} / WINTER: {gameworld?.IsWinter}\n  POSE: {poseFactor} SPEED: { Player.Velocity.magnitude :0.000}  INSIDE: { Time.time - lastOutside:0.000}  AMB: { ambienceShadownRating:0.000}  OVH: { overheadHaxRating:0.000}  BNKR: { bunkerTimeClamped:0.000}\n  {DebugInfo.nearestOffset}  Caution: { DebugInfo.nearestCaution } SNP: {DebugInfo.sniperHintOffset} ({DebugInfo.sniperHintChance:P1})  FL: {flashLightHit.point:000.0}  HINT:{DebugInfo.flashLightHint}\n  F.L:{DebugInfo.forceLooks}  S.L:{DebugInfo.sideLooks}\n Throttle: { cam?.enabled != true } { cameraThrottleFrequency }";
+                    infoCache1 = $"  IMPACT: {DebugInfo.lastCalcFrom:0.000} -> {DebugInfo.lastCalcTo0:0.000} -> {DebugInfo.lastCalcTo1:0.000} -> {DebugInfo.lastCalcTo2:0.000} -> {DebugInfo.lastCalcTo3:0.000} -> {DebugInfo.lastCalcTo4:0.000} -> {DebugInfo.lastCalcTo5:0.000} -> {DebugInfo.lastCalcTo6:0.000} -> {DebugInfo.lastCalcTo7:0.000} -> {DebugInfo.lastCalcTo8:0.000}\n ({DebugInfo.lastFactor2:0.000} <- {DebugInfo.lastFactor1:0.000} <- {DebugInfo.lastScore:0.000}) AMB: {ambScoreSample:0.00} LIT: {litFactorSample:0.00} (SAMPLE)\n  AFFECTED: {DebugInfo.calced} (+{DebugInfo.calcedLastFrame})\n  ENCOUNTER: {DebugInfo.encounter}  V.HINT: { DebugInfo.vagueHint }  V.CANCEL: { DebugInfo.vagueHintCancel }  SIG.D: { DebugInfo.signalDanger }\n  LAST SHOT: { lastShotVector } { Time.time - lastShotTime:0.0}s { DebugInfo.lastEncounterShotAngleDelta }deg  -{ DebugInfo.lastEncounteringShotCutoff }x\n  LAST_PARTS: { DebugInfo.lastVisiblePartsFactor} (x9)  G.OVL: { DebugInfo.lastGlobalOverlookChance:P1}\n  V.DIS.COMP: { DebugInfo.lastDisCompThermal }(T)  { DebugInfo.lastDisCompNVG }(NVG)  { DebugInfo.lastDisCompDay }(Day)  { DebugInfo.lastDisComp }  Focus: { DebugInfo.lastNearestFocusAngleX:0.0}degX/{ DebugInfo.lastNearestFocusAngleY:0.0}degY\n  TERRAIN: { terrainScoreHintProne :0.000}/{ terrainScoreHintRegular :0.000}  3x3/5x5: { TerrainDetails?.RecentDetailCount3x3 }/{ TerrainDetails?.RecentDetailCount5x5 } (score-{ PlayerLitScoreProfile?.detailBonusSmooth:0.00})  FOLIAGE: {Foliage?.FoliageScore:0.000} ({Foliage?.FoliageCount}) (H{Foliage?.Nearest?.dis:0.00} to {Foliage?.Nearest?.name}) RAT: { DebugInfo.lastBushRat:0.00}\n  FOG: {fog:0.000} / RAIN: {rain:0.000} / CLOUD: {cloud:0.000} / TIME: {Utility.GetInGameDayTime():0.000} / WINTER: {gameworld?.IsWinter}\n  POSE: {poseFactor} SPEED: { Player.Velocity.magnitude :0.000}  INSIDE: { Time.time - lastOutside:0.000}  AMB: { ambienceShadownRating:0.000}  OVH: { overheadHaxRating:0.000}  BNKR: { bunkerTimeClamped:0.000}\n  {DebugInfo.nearestOffset}  Caution: { DebugInfo.nearestCaution } SNP: {DebugInfo.sniperHintOffset} ({DebugInfo.sniperHintChance:P1})  FL: {flashLightHit.point:000.0}  HINT:{DebugInfo.flashLightHint}\n  F.L:{DebugInfo.forceLooks}  S.L:{DebugInfo.sideLooks}\n Throttle: { cam == null || !cam.enabled } { cameraThrottleFrequency }";
                 GUILayout.Label(infoCache1, style);
                 // GUILayout.Label(string.Format(" FOG: {0:0.000} / RAIN: {1:0.000} / CLOUD: {2:0.000} / TIME: {3:0.000} / WINTER: {4}", WeatherController.Instance?.WeatherCurve?.Fog ?? 0, WeatherController.Instance?.WeatherCurve?.Rain ?? 0, WeatherController.Instance?.WeatherCurve?.Cloudiness ?? 0, GetInGameDayTime(), isWinterCache));
                 

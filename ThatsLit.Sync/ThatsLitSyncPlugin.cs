@@ -88,6 +88,8 @@ namespace ThatsLit.Sync
         private readonly float[] terrainScratchRegular = new float[TerrainScorePacket.BucketCount];
         private readonly Dictionary<NetPeer, PeerRateLimitBucket> peerScoreRateLimit = new Dictionary<NetPeer, PeerRateLimitBucket>();
         private readonly Dictionary<NetPeer, PeerRateLimitBucket> peerTerrainRateLimit = new Dictionary<NetPeer, PeerRateLimitBucket>();
+        private readonly Dictionary<NetPeer, int> peerToNetId = new Dictionary<NetPeer, int>();
+        private readonly Dictionary<int, NetPeer> netIdToPeer = new Dictionary<int, NetPeer>();
         private readonly List<NetPeer> stalePeers = new List<NetPeer>();
         private readonly List<int> stalePlayerIds = new List<int>();
         private readonly List<ThatsLitPlayer> staleGuiPlayers = new List<ThatsLitPlayer>();
@@ -306,6 +308,8 @@ namespace ThatsLit.Sync
             guiLabelCache.Clear();
             peerScoreRateLimit.Clear();
             peerTerrainRateLimit.Clear();
+            peerToNetId.Clear();
+            netIdToPeer.Clear();
             warnedScoreVersionMismatch = false;
             warnedTerrainVersionMismatch = false;
             lastSent = float.NegativeInfinity;
@@ -467,6 +471,8 @@ namespace ThatsLit.Sync
             networkManager = null;
             peerScoreRateLimit.Clear();
             peerTerrainRateLimit.Clear();
+            peerToNetId.Clear();
+            netIdToPeer.Clear();
             lastSent = float.NegativeInfinity;
             ResetTerrainSendState();
         }
@@ -480,10 +486,29 @@ namespace ThatsLit.Sync
                 peerTerrainRateLimit.Remove(peer);
 
                 var peerPlayer = peer.Player;
+                bool hasNetId = false;
+                int disconnectedNetId = 0;
                 if (peerPlayer != null)
                 {
-                    ActivePlayers.Remove(peerPlayer.NetId);
-                    ResetProxyPlayerState(peerPlayer);
+                    disconnectedNetId = peerPlayer.NetId;
+                    hasNetId = true;
+                }
+                else if (peerToNetId.TryGetValue(peer, out disconnectedNetId))
+                {
+                    hasNetId = true;
+                }
+
+                peerToNetId.Remove(peer);
+
+                bool ownedByOtherActivePeer = netIdToPeer.TryGetValue(disconnectedNetId, out var currentPeer) && !ReferenceEquals(currentPeer, peer);
+                if (hasNetId && !ownedByOtherActivePeer)
+                {
+                    if (ReferenceEquals(currentPeer, peer))
+                        netIdToPeer.Remove(disconnectedNetId);
+                    ActivePlayers.TryGetValue(disconnectedNetId, out var trackedPlayer);
+                    ActivePlayers.Remove(disconnectedNetId);
+                    Player resetTarget = peerPlayer != null ? (Player)peerPlayer : trackedPlayer;
+                    ResetProxyPlayerState(resetTarget);
                 }
             }
 
@@ -497,47 +522,115 @@ namespace ThatsLit.Sync
 
         private bool TryResolveRemotePlayer(int netId, NetPeer senderPeer, out Player player)
         {
-            if (!ActivePlayers.TryGetValue(netId, out player))
+            if (senderPeer == null)
             {
-                if (senderPeer != null &&
-                    senderPeer.Player is FikaPlayer fp &&
-                    fp.NetId == netId &&
-                    ShouldSetupPlayer(fp) &&
-                    Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.ContainsKey(fp) == true)
-                {
-                    ActivePlayers[netId] = fp;
-                    if (!fp.IsYourPlayer)
-                    {
-                        ThatsLitAPI.ToggleBrightnessProxy(fp, true);
-                        ThatsLitAPI.ToggleTerrainProxy(fp, true);
-                    }
-                    player = fp;
-                    if (DebugLog.Value)
-                        Logger.LogInfo($"Recovered active remote player {fp.Profile?.Nickname ?? string.Empty} #{fp.NetId} after reconnect.");
-                }
-                else
+                if (!ActivePlayers.TryGetValue(netId, out player))
                 {
                     player = null;
                     return false;
                 }
+
+                if (player == null)
+                {
+                    ActivePlayers.Remove(netId);
+                    return false;
+                }
+
+                return !player.IsYourPlayer;
             }
 
-            if (player == null)
+            var peerPlayer = senderPeer.Player;
+            if (peerPlayer != null)
             {
-                ActivePlayers.Remove(netId);
-                return false;
+                if (peerPlayer.NetId != netId)
+                {
+                    player = null;
+                    return false;
+                }
+
+                if (!ActivePlayers.TryGetValue(netId, out player) || player == null)
+                {
+                    ActivePlayers.Remove(netId);
+                    if (peerPlayer is FikaPlayer fp &&
+                        ShouldSetupPlayer(fp) &&
+                        Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.ContainsKey(fp) == true)
+                    {
+                        ActivePlayers[netId] = fp;
+                        if (!fp.IsYourPlayer)
+                        {
+                            ThatsLitAPI.ToggleBrightnessProxy(fp, true);
+                            ThatsLitAPI.ToggleTerrainProxy(fp, true);
+                        }
+                        player = fp;
+                        if (DebugLog.Value)
+                            Logger.LogInfo($"Recovered active remote player {fp.Profile?.Nickname ?? string.Empty} #{fp.NetId} after reconnect.");
+                    }
+                    else
+                    {
+                        player = null;
+                        return false;
+                    }
+                }
+
+                if (player == null || player.IsYourPlayer || !ReferenceEquals(peerPlayer, player))
+                    return false;
             }
-
-            if (player.IsYourPlayer)
-                return false;
-
-            if (senderPeer != null)
+            else
             {
-                var peerPlayer = senderPeer.Player;
-                if (peerPlayer == null || peerPlayer.NetId != netId || !ReferenceEquals(peerPlayer, player))
+                if (peerToNetId.TryGetValue(senderPeer, out var boundNetId) && boundNetId != netId)
+                {
+                    player = null;
+                    return false;
+                }
+
+                if (netIdToPeer.TryGetValue(netId, out var ownerPeer) &&
+                    !ReferenceEquals(ownerPeer, senderPeer) &&
+                    ownerPeer != null &&
+                    ownerPeer.ConnectionState == ConnectionState.Connected)
+                {
+                    player = null;
+                    return false;
+                }
+
+                if (!ActivePlayers.TryGetValue(netId, out player) || player == null)
+                {
+                    ActivePlayers.Remove(netId);
+                    player = null;
+                    var allPlayers = Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers;
+                    if (allPlayers != null)
+                    {
+                        foreach (var candidate in allPlayers.Keys)
+                        {
+                            if (candidate is ObservedPlayer observed &&
+                                observed != null &&
+                                observed.NetId == netId &&
+                                !observed.IsYourPlayer &&
+                                ShouldSetupPlayer(observed))
+                            {
+                                ActivePlayers[netId] = observed;
+                                ThatsLitAPI.ToggleBrightnessProxy(observed, true);
+                                ThatsLitAPI.ToggleTerrainProxy(observed, true);
+                                player = observed;
+                                if (DebugLog.Value)
+                                    Logger.LogInfo($"Recovered active remote player {observed.Profile?.Nickname ?? string.Empty} #{observed.NetId} after reconnect.");
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (player == null || player.IsYourPlayer || !(player is ObservedPlayer) || !ShouldSetupPlayer(player))
                     return false;
             }
 
+            if (peerToNetId.TryGetValue(senderPeer, out var previousNetId) && previousNetId != netId)
+            {
+                if (netIdToPeer.TryGetValue(previousNetId, out var previousOwner) && ReferenceEquals(previousOwner, senderPeer))
+                    netIdToPeer.Remove(previousNetId);
+            }
+
+            peerToNetId[senderPeer] = netId;
+            netIdToPeer[netId] = senderPeer;
             return true;
         }
 

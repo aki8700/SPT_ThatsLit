@@ -1,15 +1,42 @@
+param(
+    [switch]$AllowMissingSync
+)
+
 $ErrorActionPreference = "Stop"
 
 $pluginFile = Join-Path $PSScriptRoot "ThatsLitPlugin.cs"
+$csprojFile = Join-Path $PSScriptRoot "ThatsLit.Core.csproj"
+$notifierFile = Join-Path $PSScriptRoot ".update_notifier"
+
 $versionMatch = Select-String -LiteralPath $pluginFile -Pattern 'public const string ModVersion = "([0-9.]+)"'
 if (-not $versionMatch -or $versionMatch.Matches.Count -eq 0) {
     throw "Could not extract ModVersion from $pluginFile."
 }
 $version = $versionMatch.Matches[0].Groups[1].Value
 
+[xml]$csprojXml = Get-Content -LiteralPath $csprojFile -Raw
+$csprojVersion = $csprojXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if ($csprojVersion -ne $version) {
+    throw "Version mismatch: ThatsLitPlugin.cs is '$version' but ThatsLit.Core.csproj is '$csprojVersion'."
+}
+
+if (Test-Path -LiteralPath $notifierFile -PathType Leaf) {
+    $notifierRaw = Get-Content -LiteralPath $notifierFile -Raw
+    $notifierVersion = if ($null -ne $notifierRaw) { $notifierRaw.Trim() } else { "" }
+    if ($notifierVersion -ne $version) {
+        throw "Version mismatch: ThatsLitPlugin.cs is '$version' but .update_notifier is '$notifierVersion'."
+    }
+}
+
 $coreDll = Join-Path $PSScriptRoot "bin\Release\net472\ThatsLit.Core.dll"
 if (-not (Test-Path -LiteralPath $coreDll -PathType Leaf)) {
     throw "Missing build output: $coreDll. Build ThatsLit.Core in Release configuration before packaging."
+}
+
+$coreVersionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($coreDll)
+$coreDllVersion = $coreVersionInfo.FileVersion
+if (-not $coreDllVersion -or ($coreDllVersion -ne $version -and -not $coreDllVersion.StartsWith("$version."))) {
+    throw "Stale DLL detected: expected version '$version' but $coreDll has FileVersion '$coreDllVersion'. Rebuild in Release configuration."
 }
 
 $packedDir = Join-Path $PSScriptRoot "Packed"
@@ -36,13 +63,22 @@ try {
     }
 
     if (Test-Path -LiteralPath $syncDll -PathType Leaf) {
+        $syncDllFullPath = (Resolve-Path -LiteralPath $syncDll).ProviderPath
+        $syncVersionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($syncDllFullPath)
+        $syncDllVersion = $syncVersionInfo.FileVersion
+        if (-not $syncDllVersion -or ($syncDllVersion -ne $version -and -not $syncDllVersion.StartsWith("$version."))) {
+            throw "Stale Sync DLL detected: expected version '$version' but $syncDllFullPath has FileVersion '$syncDllVersion'. Rebuild ThatsLit.Sync in Release configuration."
+        }
         $syncDest = Join-Path $stagingDir "Optional_Fika_Sync\BepInEx\plugins\ThatsLit"
         New-Item -ItemType Directory -Path $syncDest -Force | Out-Null
-        Copy-Item -LiteralPath $syncDll -Destination $syncDest -Force
-        Write-Host "Included Optional_Fika_Sync: $syncDll"
+        Copy-Item -LiteralPath $syncDllFullPath -Destination $syncDest -Force
+        Write-Host "Included Optional_Fika_Sync: $syncDllFullPath"
+    }
+    elseif ($AllowMissingSync) {
+        Write-Warning "Optional Fika Sync DLL not found at $syncDll; packaging Core only (-AllowMissingSync)."
     }
     else {
-        Write-Warning "Optional Fika Sync DLL not found at $syncDll; packaging Core only."
+        throw "Missing optional Fika Sync DLL: $syncDll. Build ThatsLit.Sync in Release configuration, or re-run with -AllowMissingSync to package Core only."
     }
 
     if (Test-Path -LiteralPath $archivePath -PathType Leaf) {

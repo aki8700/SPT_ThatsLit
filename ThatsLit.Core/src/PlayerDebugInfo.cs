@@ -25,5 +25,6 @@ namespace ThatsLit
         internal float sniperHintChance;
         internal int flashLightHint;
         internal int forceLooks, sideLooks;
+        internal int lastDebugResetFrame = -1;
     }
 }
