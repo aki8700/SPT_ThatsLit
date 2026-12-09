@@ -147,6 +147,10 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 #### Custom Gear Compatibility (`*.thatslitcompat.json`)
 Custom lights, lasers, NVGs, and thermal optics/goggles from other mods can be registered by dropping any `*.thatslitcompat.json` file anywhere inside `BepInEx\plugins\`. Refer to `default.thatslitcompat.json`, `empty.thatslitcompat.json`, and `That's Lit Compat Guide.md` included in the zip.
 
+> **Known harmless error in 1.416.1:** the BepInEx log shows `Scope: _example_scope template is invalid` at every startup. It comes from a typo in the sample entry of `empty.thatslitcompat.json` and affects nothing else. Ignore it, or delete `empty.thatslitcompat.json` if you do not use it as a template.
+
+{.is-warning}
+
 Night vision and thermal goggles without an entry use the generic vanilla values for their type. Lights, lasers, and night vision or thermal scopes still need an entry. The BepInEx log names each unlisted item once per game session (`No thatslitcompat entry for ...`).
 
 ### SAIN
@@ -159,16 +163,16 @@ SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it fro
 
 ### COMET
 
-For COMET 1.0.0 through 1.3.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md)
+For COMET 1.0.0 through 1.3.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.3.0/README.md)
 
-COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players on a headless AI host without ThatsLit.Sync. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.2.0/Client/LocalExposureAdapter.cs)
+COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players on a headless AI host without ThatsLit.Sync. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.3.0/Client/LocalExposureAdapter.cs)
 
 | Which mod should handle lighting for human players? | Settings |
 | --- | --- |
 | That's Lit (default) | Keep the defaults. Leave the That's Lit brightness module on and COMET's **General > Light-based detection** on, so AI targets keep COMET's lighting. |
 | COMET | This is the COMET author's recommendation. In F12 under **That's Lit**, leave **1. Main > Enable** on and turn **2. Darkness / Brightness > Enable** off. Grass and foliage concealment still work. For Fika, use the same choice on the clients and the AI host or headless instance. |
 
-COMET's author reports no personal raid test of either pairing. The SAIN AI vs AI limits control sight and hearing between bots separately. [COMET 1.2.0 compatibility guide](https://github.com/Chazut/COMET/blob/1.2.0/README.md#known-overlap)
+COMET's author reports no personal raid test of either pairing. The SAIN AI vs AI limits control sight and hearing between bots separately. [COMET 1.3.0 compatibility guide](https://github.com/Chazut/COMET/blob/1.3.0/README.md#known-overlap)
 
 ### Compatibility
 
@@ -188,7 +192,7 @@ Mods that change which bots spawn or what gear they carry (Progressive Bot Syste
 
 #### SAIN (4.5.x) Tuning Tips
 - **Try one tier harder**: Because That's Lit slows bot recognition when you use darkness and concealment well, raising your SAIN preset by a tier (e.g., *I Like Pain* or *Death Wish*) gives a very rewarding PvP-like feel. **SAIN decides how dangerous bots are when they clearly see you; That's Lit decides how humanly blind they become when you use cover and shadows.**
-- **Night Visibility Tuning**: Because That's Lit replaces SAIN's night sight delay for human players it samples , adjust **That's Lit > 2. Darkness / Brightness > Darkness Impact Offset** (default `0.5`, range `0`–`1`) on the AI host rather than SAIN's `Night Vision Modifier` — lower it if bots feel too blind at night, or raise it if bots react too fast in the dark. (SAIN's `Night Vision Modifier` only affects AI targets and maps or players without That's Lit brightness.)
+- **Night Visibility Tuning**: Because That's Lit replaces SAIN's night sight delay for human players it samples, adjust **That's Lit > 2. Darkness / Brightness > Darkness Impact Offset** (default `0.5`, range `0`–`1`) on the AI host rather than SAIN's `Night Vision Modifier` — lower it if bots feel too blind at night, or raise it if bots react too fast in the dark. (SAIN's `Night Vision Modifier` only affects AI targets and maps or players without That's Lit brightness.)
 - **Not Looking At Bot**: SAIN nerfs bots when you aren't facing them; consider adjusting or disabling this if stacking with That's Lit feels too forgiving.
 
 ![SAIN Not Looking At Bot](https://i.imgur.com/CnscljG.jpeg)
