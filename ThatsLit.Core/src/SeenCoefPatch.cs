@@ -31,19 +31,41 @@ namespace ThatsLit
         {
             player = null;
             botImpactType = BotImpactType.DEFAULT;
-            if (!ThatsLitPlugin.EnabledMod.Value
-             || (ThatsLitPlugin.FinalImpactScaleDelaying.Value == 0 && ThatsLitPlugin.FinalImpactScaleFastening.Value == 0 && ThatsLitPlugin.FinalOffset.Value == 0f)
-             || ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(info.Owner?.Profile?.Info?.Settings?.Role))
+            if (info == null || info.Person == null)
                 return false;
 
-            WildSpawnType spawnType = info.Owner?.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault;
+            var players = Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers;
+            if (players == null || !players.TryGetValue(info.Person, out player) || player == null || player.Player == null)
+            {
+                player = null;
+                return false;
+            }
+
+            if (!ThatsLitPlugin.EnabledMod.Value
+             || (ThatsLitPlugin.FinalImpactScaleDelaying.Value == 0 && ThatsLitPlugin.FinalImpactScaleFastening.Value == 0 && ThatsLitPlugin.FinalOffset.Value == 0f))
+            {
+                player = null;
+                return false;
+            }
+
+            WildSpawnType? role = info.Owner?.Profile?.Info?.Settings?.Role;
+            if (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(role))
+            {
+                player = null;
+                return false;
+            }
+
+            WildSpawnType spawnType = role ?? WildSpawnType.assault;
             botImpactType = Utility.GetBotImpactType(spawnType);
             if ((botImpactType == BotImpactType.BOSS && !ThatsLitPlugin.IncludeBosses.Value)
              || Utility.IsExcludedSpawnType(spawnType))
+            {
+                player = null;
+                botImpactType = BotImpactType.DEFAULT;
                 return false;
+            }
 
-            return Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(info.Person, out player) == true
-                && player?.Player != null;
+            return true;
         }
 
         internal static bool AppliesBrightness(EnemyInfo info)
@@ -74,60 +96,70 @@ namespace ThatsLit
 
             float k0 = __result;
             if (!(k0 > 1e-6f) || float.IsInfinity(k0) || float.IsNaN(k0)) return;
-            if (__instance?.Owner?.LookSensor == null || __instance.Person == null) return;
-            float vcs = __instance.Owner.Settings?.FileSettings?.Look?.VISIBILITY_CHANGE_SPEED ?? 1f;
+            if (__instance == null || __instance.Person == null) return;
+            var owner = __instance.Owner;
+            if (owner == null || owner.LookSensor == null) return;
+
+            if (!TryGetTarget(__instance, out ThatsLitPlayer player, out BotImpactType botImpactType))
+                return;
+
+            var lookSettings = owner.Settings?.FileSettings?.Look;
+            float vcs = lookSettings?.VISIBILITY_CHANGE_SPEED ?? 1f;
             if (!(vcs > 0f) || float.IsInfinity(vcs) || float.IsNaN(vcs)) vcs = 1f;
             double seenSecD = 1.0 / ((double)k0 * (double)vcs);
             if (double.IsNaN(seenSecD) || double.IsInfinity(seenSecD) || seenSecD >= 8888.0) return;
             float seenSec = (float)seenSecD;
-
-            if (seenSec >= 8888
-             || float.IsNaN(seenSec) || float.IsInfinity(seenSec)
-             || !TryGetTarget(__instance, out ThatsLitPlayer player, out BotImpactType botImpactType))
+            if (seenSec >= 8888f || float.IsNaN(seenSec) || float.IsInfinity(seenSec))
                 return;
 
             var original = seenSec;
+            int frameCount = Time.frameCount;
+            var debugInfo = player.DebugInfo;
 
-            if (player.DebugInfo != null && ThatsLitPlayer.IsDebugSampleFrame && player.DebugInfo.lastDebugResetFrame != Time.frameCount)
+            if (debugInfo != null && ThatsLitPlayer.IsDebugSampleFrame && debugInfo.lastDebugResetFrame != frameCount)
             {
-                player.DebugInfo.lastDebugResetFrame = Time.frameCount;
-                player.DebugInfo.calcedLastFrame = 0;
-                player.DebugInfo.IsBushRatting = false;
+                debugInfo.lastDebugResetFrame = frameCount;
+                debugInfo.calcedLastFrame = 0;
+                debugInfo.IsBushRatting = false;
             }
 
             ThatsLitPlugin.swSeenCoef.MaybeResume();
             try
             {
-
-                var botPlayer = __instance.Owner.GetPlayer;
-                var playerParts = player.Player.MainParts;
-                var botParts = __instance.Owner.MainParts;
+                var eftPlayer = player.Player;
+                var botPlayer = owner.GetPlayer;
+                var playerParts = eftPlayer.MainParts;
+                var botParts = owner.MainParts;
                 if (botPlayer == null
                  || playerParts == null || !playerParts.TryGetValue(BodyPartType.body, out var playerBody) || playerBody == null
                  || botParts == null || !botParts.TryGetValue(BodyPartType.head, out var botHead) || botHead == null)
                     return;
 
                 var gameworld = Singleton<ThatsLitGameworld>.Instance;
+                float now = Time.time;
+                Vector3 playerPos = eftPlayer.Position;
+                Vector3 botPos = owner.Position;
+                Vector3 botHeadPos = botHead.Position;
+                Vector3 enemyLastPosReal = __instance.EnemyLastPositionReal;
 
-                float pSpeedFactor = Mathf.Clamp01((player.Player.Velocity.magnitude - 1f) / 4f);
+                float pVelSqr = eftPlayer.Velocity.sqrMagnitude;
+                float pSpeedFactor = pVelSqr <= 1f ? 0f : (pVelSqr >= 25f ? 1f : (Mathf.Sqrt(pVelSqr) - 1f) * 0.25f);
 
-                var caution = ((__instance.Owner.Id % 10) + 10) % 10; // 0 -> HIGH, 1 -> HIGH-MID, 2,3,4 -> MID, 5,6,7,8,9 -> LOW
-                float sinceSeen = Time.time - personalLastSeenTime;
-                float lastSeenPosDelta = (__instance.Person.Position - __instance.EnemyLastPositionReal).magnitude;
-                float lastSeenPosDeltaSqr = lastSeenPosDelta * lastSeenPosDelta;
-                float botVelocity = botPlayer.Velocity.magnitude;
+                var caution = ((owner.Id % 10) + 10) % 10; // 0 -> HIGH, 1 -> HIGH-MID, 2,3,4 -> MID, 5,6,7,8,9 -> LOW
+                float sinceSeen = now - personalLastSeenTime;
+                float lastSeenPosDeltaSqr = (playerPos - enemyLastPosReal).sqrMagnitude;
+                float lastSeenPosDelta = lastSeenPosDeltaSqr > 0f ? Mathf.Sqrt(lastSeenPosDeltaSqr) : 0f;
 
                 float deNullification = 0;
 
-                BifacialTransform BotTransform = __instance.Owner.Transform;
-                Vector3 eyeToPlayerBody = playerBody.Position - botHead.Position;
-                Vector3 eyeToLastSeenPos = __instance.EnemyLastPositionReal - botHead.Position;
+                BifacialTransform BotTransform = owner.Transform;
+                Vector3 eyeToPlayerBody = playerBody.Position - botHeadPos;
 
-                bool isInPronePose = player.Player.IsInPronePose;
-                float maxPoseLevel = (player.Player.Physical != null && player.Player.Physical.MaxPoseLevel > 0f)
-                    ? player.Player.Physical.MaxPoseLevel
+                bool isInPronePose = eftPlayer.IsInPronePose;
+                float maxPoseLevel = (eftPlayer.Physical != null && eftPlayer.Physical.MaxPoseLevel > 0f)
+                    ? eftPlayer.Physical.MaxPoseLevel
                     : 1f;
-                float pPoseFactor = Utility.GetPoseFactor(player.Player.PoseLevel, maxPoseLevel, isInPronePose);
+                float pPoseFactor = Utility.GetPoseFactor(eftPlayer.PoseLevel, maxPoseLevel, isInPronePose);
                 pPoseFactor = Mathf.Max(pPoseFactor, 0.05f);
 
                 float rand1 = UnityEngine.Random.Range(0f, 1f);
@@ -135,19 +167,20 @@ namespace ThatsLit
                 float rand3 = UnityEngine.Random.Range(0f, 1f);
                 float rand4 = UnityEngine.Random.Range(0f, 1f);
                 float rand5 = UnityEngine.Random.Range(0f, 1f);
-            
+
                 Player.FirearmController botFC = botPlayer.HandsController as Player.FirearmController;
-                Player.FirearmController playerFC = player.Player?.HandsController as Player.FirearmController;
+                Player.FirearmController playerFC = eftPlayer.HandsController as Player.FirearmController;
                 Vector3 botVisionDir = botPlayer.LookDirection;
                 var visionAngleDelta = Vector3.Angle(botVisionDir, eyeToPlayerBody);
                 var visionAngleDelta90Clamped = Mathf.InverseLerp(0, 90f, visionAngleDelta);
-                var visionAngleDeltaHorizontal = Vector2.Angle(new Vector2(botVisionDir.x, botVisionDir.z), new Vector2(eyeToPlayerBody.x, eyeToPlayerBody.z));
+                float visionAngleDeltaHorizontal = -1f; // Lazily computed only when NVG/Thermal goggle or Anti-sniper needs it
                 // negative if looking down (from higher pos), 0 when looking straight...
-                var visionAngleDeltaVerticalSigned = Mathf.Atan2(eyeToPlayerBody.y, new Vector2(eyeToPlayerBody.x, eyeToPlayerBody.z).magnitude) * Mathf.Rad2Deg;
-                var visionAngleDeltaToLast = Vector3.Angle(eyeToLastSeenPos, eyeToPlayerBody);
-                if (!__instance.HaveSeen) visionAngleDeltaToLast = 180f;
+                float eyeToPlayerBodyHorizMag = Mathf.Sqrt(eyeToPlayerBody.x * eyeToPlayerBody.x + eyeToPlayerBody.z * eyeToPlayerBody.z);
+                var visionAngleDeltaVerticalSigned = Mathf.Atan2(eyeToPlayerBody.y, eyeToPlayerBodyHorizMag) * Mathf.Rad2Deg;
+                float visionAngleDeltaToLast = __instance.HaveSeen
+                    ? Vector3.Angle(enemyLastPosReal - botHeadPos, eyeToPlayerBody)
+                    : 180f;
 
-                var lookSettings = __instance.Owner.Settings?.FileSettings?.Look;
                 float secRepeated = Mathf.Max(lookSettings?.SEC_REPEATED_SEEN ?? 1f, 1e-4f);
                 float distRepeated = Mathf.Max((float)(lookSettings?.DIST_REPEATED_SEEN ?? 1.0), 1e-4f);
                 var sinceSeenFactorSqr = Mathf.Clamp01(sinceSeen / secRepeated);
@@ -166,25 +199,26 @@ namespace ThatsLit
                 float disFactorSmooth = 0;
                 bool inThermalView = false;
                 bool inNVGView = false;
-                float insideTime = Mathf.Max(0, Time.time - player.lastOutside);
+                float insideTime = Mathf.Max(0, now - player.lastOutside);
 
                 float facingShotFactor = 0f;
-                if (player.lastShotVector != Vector3.zero && Time.time - player.lastShotTime < 0.5f)
+                float sinceLastShot = now - player.lastShotTime;
+                if (player.lastShotVector != Vector3.zero && sinceLastShot < 0.5f)
                 {
                     float shotAngleDelta = Vector3.Angle(-eyeToPlayerBody, player.lastShotVector); // only needed for a recent shot
-                    facingShotFactor = Mathf.InverseLerp(15f, 0f, shotAngleDelta) * Mathf.InverseLerp(0.5f, 0f, Time.time - player.lastShotTime);
+                    facingShotFactor = Mathf.InverseLerp(15f, 0f, shotAngleDelta) * Mathf.InverseLerp(0.5f, 0f, sinceLastShot);
                 }
 
-                float aimSin = Mathf.Sin(Time.time / (1 + 0.1f * caution) + (__instance.Owner.Position.x + __instance.Owner.Position.z) % 2f);
                 ThatsLitCompat.ScopeTemplate activeScope = null;
-                BotNightVisionData nightVision = __instance.Owner.NightVision;
+                BotNightVisionData nightVision = owner.NightVision;
                 ThatsLitCompat.GoggleTemplate activeGoggle = null;
-                if (nightVision?.UsingNow == true) 
+                if (nightVision?.UsingNow == true)
                     activeGoggle = ThatsLitCompat.FindGoggle(nightVision.NightVisionItem);
-                if (activeGoggle != null) 
+                if (activeGoggle != null)
                 {
-                    float botVisionPitch = Mathf.Atan2(botVisionDir.y, new Vector2(botVisionDir.x, botVisionDir.z).magnitude) * Mathf.Rad2Deg;
+                    float botVisionPitch = Mathf.Atan2(botVisionDir.y, Mathf.Sqrt(botVisionDir.x * botVisionDir.x + botVisionDir.z * botVisionDir.z)) * Mathf.Rad2Deg;
                     float goggleVerticalAngleDelta = Mathf.Abs(visionAngleDeltaVerticalSigned - botVisionPitch);
+                    visionAngleDeltaHorizontal = Vector2.Angle(new Vector2(botVisionDir.x, botVisionDir.z), new Vector2(eyeToPlayerBody.x, eyeToPlayerBody.z));
                     if (nightVision.NightVisionItem?.Template?.Mask == NightVisionComponent.EMask.Thermal
                      && activeGoggle.thermal != null
                      && activeGoggle.thermal.effectiveDistance > dis)
@@ -205,7 +239,7 @@ namespace ThatsLit
                         }
                     }
                 }
-                else if (aimSin > 0.5f) // Fake ADS, because bots don't really aim around for looking out
+                else if (Mathf.Sin(now / (1 + 0.1f * caution) + (botPos.x + botPos.z) % 2f) > 0.5f) // Fake ADS, because bots don't really aim around for looking out
                 {
                     EFT.InventoryLogic.SightComponent sightMod = botPlayer.ProceduralWeaponAnimation?.CurrentAimingMod;
                     if (sightMod != null)
@@ -250,21 +284,25 @@ namespace ThatsLit
                 if (visionAngleDelta > 110) canSeeLight = false;
                 if (visionAngleDelta > 85) canSeeLaser = false;
 
-                bool nearestAI = false;
-                float currentBotDistanceSqr = (player.Player.Position - __instance.Owner.Position).sqrMagnitude;
-                if (player.lastNearest == null || player.lastNearest.IsDead || !player.lastNearest.isActiveAndEnabled
-                 || (player.Player.Position - player.lastNearest.Position).sqrMagnitude > currentBotDistanceSqr)
+                var lastNearest = player.lastNearest;
+                bool nearestAI = ReferenceEquals(lastNearest, owner);
+                if (!nearestAI)
                 {
-                    player.lastNearest = __instance.Owner;
-                    if (player.DebugInfo != null)
-                        player.DebugInfo.lastNearest = Mathf.Sqrt(currentBotDistanceSqr);
+                    float currentBotDistanceSqr = (playerPos - botPos).sqrMagnitude;
+                    if (lastNearest == null || lastNearest.IsDead || !lastNearest.isActiveAndEnabled
+                     || (playerPos - lastNearest.Position).sqrMagnitude > currentBotDistanceSqr)
+                    {
+                        player.lastNearest = owner;
+                        nearestAI = true;
+                        if (debugInfo != null)
+                            debugInfo.lastNearest = Mathf.Sqrt(currentBotDistanceSqr);
+                    }
                 }
-                nearestAI = player.lastNearest == __instance.Owner;
-                bool shouldLogSeenCoef = player.DebugInfo != null && nearestAI
-                    && (!__instance.IsVisible || Time.frameCount % ThatsLitPlayer.DEBUG_INTERVAL == ThatsLitPlayer.DEBUG_INTERVAL - 1);
+                bool shouldLogSeenCoef = debugInfo != null && nearestAI
+                    && (!__instance.IsVisible || frameCount % ThatsLitPlayer.DEBUG_INTERVAL == ThatsLitPlayer.DEBUG_INTERVAL - 1);
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcFrom = original;
+                    debugInfo.lastCalcFrom = original;
                 }
 
                 // ======
@@ -314,8 +352,8 @@ namespace ThatsLit
                 // ======
                 if (!canSeeLight)
                 {
-                    bool botIsInside = __instance.Owner.AIData?.IsInside == true;
-                    bool playerIsInside = player.Player.AIData?.IsInside == true;
+                    bool botIsInside = owner.AIData?.IsInside == true;
+                    bool playerIsInside = eftPlayer.AIData?.IsInside == true;
                     if (!botIsInside && playerIsInside && insideTime >= 1)
                     {
                         var insideImpact = dis * Mathf.Clamp01(visionAngleDeltaVerticalSigned / 40f) * Mathf.Clamp01(visionAngleDelta / 60f) * (0.3f * seenPosDeltaFactorSqr + 0.7f * sinceSeenFactorSqr); // 50m -> 2.5/25 (BEST ANGLE), 10m -> 0.5/5
@@ -336,10 +374,10 @@ namespace ThatsLit
                 // 10m unseen => 20% (Prone), 2.2% (Crouch)
 
                 globalOverlookChance *= 0.35f + 0.65f * Mathf.InverseLerp(5f, 90f, visionAngleDelta);
-                if (player.DebugInfo != null && nearestAI)
+                if (debugInfo != null && nearestAI)
                 {
-                    player.DebugInfo.lastGlobalOverlookChance = globalOverlookChance;
-                    player.DebugInfo.nearestOffset = eyeToPlayerBody;
+                    debugInfo.lastGlobalOverlookChance = globalOverlookChance;
+                    debugInfo.nearestOffset = eyeToPlayerBody;
                 }
                 globalOverlookChance *= botImpactType != BotImpactType.DEFAULT? 0.5f : 1f;
                 if (rand5 < globalOverlookChance)
@@ -357,7 +395,7 @@ namespace ThatsLit
                 else if (inThermalView)
                 {
                     score = factor = 0.7f;
-                    if (player.Player?.ActiveHealthController?.HasStimulatorBuff(EStimulatorBuffType.BodyTemperature) == true)
+                    if (eftPlayer.ActiveHealthController?.HasStimulatorBuff(EStimulatorBuffType.BodyTemperature) == true)
                         score = factor = 0f;
                 }
                 else
@@ -407,42 +445,65 @@ namespace ThatsLit
                         factor /= 1 + Mathf.InverseLerp(10f, 100f, dis); // Highlight will be less effective from afar, 0.5x at 100m
                 }
 
-                if (player.DebugInfo != null)
+                if (debugInfo != null)
                 {
                     if (shouldLogSeenCoef)
                     {
-                        player.DebugInfo.lastScore = score;
-                        player.DebugInfo.lastCalcTo0 = seenSec;
-                        player.DebugInfo.lastFactor1 = factor;
+                        debugInfo.lastScore = score;
+                        debugInfo.lastCalcTo0 = seenSec;
+                        debugInfo.lastFactor1 = factor;
                     }
-                    player.DebugInfo.nearestCaution = caution;
+                    debugInfo.nearestCaution = caution;
                 }
 
-                if (player.Foliage?.Foliage != null && player.Foliage.FoliageCount > 0)
+                float foliageImpactScale = ThatsLitPlugin.FoliageImpactScale.Value;
+                var playerFoliage = player.Foliage;
+                if (disFactor > 0f && foliageImpactScale > 0f && playerFoliage?.Foliage != null && playerFoliage.FoliageCount > 0 && playerFoliage.FoliageScore > 0f)
                 {
+                    var foliageArr = playerFoliage.Foliage;
+                    int foliageSampleCount = Math.Min(Math.Min(ThatsLitPlugin.FoliageSamples.Value, playerFoliage.FoliageCount), foliageArr.Length);
                     Vector2 bestMatchFoliageDir = Vector2.zero;
-                    float bestMatchDeg = 360f;
-                    int foliageSampleCount = Math.Min(Math.Min(ThatsLitPlugin.FoliageSamples.Value, player.Foliage.FoliageCount), player.Foliage.Foliage.Length);
-                    Vector2 playerToBotFoliageDir = new Vector2(-eyeToPlayerBody.x, -eyeToPlayerBody.z);
-                    for (int i = 0; i < foliageSampleCount; i++) {
-                        var f = player.Foliage.Foliage[i];
+                    float bestMatchCos = -2f;
+                    bool foundFoliage = false;
+                    float toBotX = -eyeToPlayerBody.x;
+                    float toBotZ = -eyeToPlayerBody.z;
+                    bool toBotNonZero = eyeToPlayerBodyHorizMag > 1e-7f;
+                    float toBotDirX = toBotNonZero ? toBotX / eyeToPlayerBodyHorizMag : 0f;
+                    float toBotDirZ = toBotNonZero ? toBotZ / eyeToPlayerBodyHorizMag : 0f;
+                    for (int i = 0; i < foliageSampleCount; i++)
+                    {
+                        var f = foliageArr[i];
                         if (f == default) break;
-                        var fDeg = Vector2.Angle(playerToBotFoliageDir, f.dir);
-                        if (fDeg < bestMatchDeg)
+                        float fDirSqr = f.dir.x * f.dir.x + f.dir.y * f.dir.y;
+                        float cos = (!toBotNonZero || fDirSqr < 1e-15f)
+                            ? 1f
+                            : (toBotDirX * f.dir.x + toBotDirZ * f.dir.y) / Mathf.Sqrt(fDirSqr);
+                        if (cos > bestMatchCos)
                         {
-                            bestMatchDeg = fDeg;
+                            bestMatchCos = cos;
                             bestMatchFoliageDir = f.dir;
+                            foundFoliage = true;
                         }
                     }
-                    var foliageImpact = player.Foliage.FoliageScore;
+                    var foliageImpact = playerFoliage.FoliageScore;
                     foliageImpact *= 1 + Mathf.InverseLerp(0f, -1f, factor);
-                    if (bestMatchFoliageDir != Vector2.zero)
-                        foliageImpact *= Mathf.InverseLerp(90f, 0f, bestMatchDeg);
-                                                                                                                    // Maybe randomly lose vision for foliages
+                    if (foundFoliage && bestMatchFoliageDir != Vector2.zero)
+                    {
+                        if (bestMatchCos <= 0f)
+                        {
+                            foliageImpact = 0f;
+                        }
+                        else
+                        {
+                            float bestMatchDeg = Mathf.Acos(Mathf.Clamp(bestMatchCos, -1f, 1f)) * Mathf.Rad2Deg;
+                            foliageImpact *= Mathf.InverseLerp(90f, 0f, bestMatchDeg);
+                        }
+                    }
+                    // Maybe randomly lose vision for foliages
                     float foliageBlindChance = Mathf.Clamp01(
                                                     disFactor // Mainly works for far away enemies
                                                     * foliageImpact
-                                                    * ThatsLitPlugin.FoliageImpactScale.Value
+                                                    * foliageImpactScale
                                                     * Mathf.Clamp01(2f - pPoseFactor)); // Lower chance for higher poses
                     // 60m, standing, fs0.5 => 0.125 / 110m => 0.5
                     foliageBlindChance *= 0.5f + 0.5f * visionAngleDelta90Clamped; // 50% effective when looking straight at the player
@@ -455,7 +516,7 @@ namespace ThatsLit
 
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcTo1 = seenSec;
+                    debugInfo.lastCalcTo1 = seenSec;
                 }
                 // CBQ Factors =====
                 // The closer it is, the higher the factors
@@ -467,9 +528,10 @@ namespace ThatsLit
 
                 // Scale down cqb factors for AIs facing away
                 // not scaled down when ~15deg
-                cqb6mTo1m *= Mathf.InverseLerp(100f, 15f, visionAngleDelta);
-                cqb16mTo1m *= Mathf.InverseLerp(100f, 15f, visionAngleDelta);
-                cqb11mTo1mSquared *= Mathf.InverseLerp(100f, 15f, visionAngleDelta);
+                float cqbAngleScale = Mathf.InverseLerp(100f, 15f, visionAngleDelta);
+                cqb6mTo1m *= cqbAngleScale;
+                cqb16mTo1m *= cqbAngleScale;
+                cqb11mTo1mSquared *= cqbAngleScale;
 
                 var xyFacingFactor = 0f;
                 var layingVerticaltInVisionFactor = 0f;
@@ -489,13 +551,13 @@ namespace ThatsLit
                                 Vector3 playerLegPos = (playerLeftLeg.Position + playerRightLeg.Position) / 2f;
                                 var playerLegToHead = playerHead.Position - playerLegPos;
                                 var playerLegToHeadFlattened = new Vector2(playerLegToHead.x, playerLegToHead.z);
-                                var playerLegToBotEye = botHead.Position - playerLegPos;
+                                var playerLegToBotEye = botHeadPos - playerLegPos;
                                 var playerLegToBotEyeFlatted = new Vector2(playerLegToBotEye.x, playerLegToBotEye.z);
                                 var facingAngleDelta = Vector2.Angle(playerLegToHeadFlattened, playerLegToBotEyeFlatted); // Close to 90 when the player is facing right or left in the vision
                                 if (facingAngleDelta >= 90) xyFacingFactor = (180f - facingAngleDelta) / 90f;
                                 else if (facingAngleDelta <= 90) xyFacingFactor = (facingAngleDelta) / 90f;
 #if DEBUG_DETAILS
-                                if (player.DebugInfo != null && nearestAI) player.DebugInfo.lastRotateAngle = facingAngleDelta;
+                                if (debugInfo != null && nearestAI) debugInfo.lastRotateAngle = facingAngleDelta;
 #endif
                                 xyFacingFactor = 1f - xyFacingFactor; // 0 ~ 1
 
@@ -504,10 +566,10 @@ namespace ThatsLit
                                 var playerLegToHeadAlongVision = Vector3.ProjectOnPlane(playerLegToHead, normal);
                                 layingVerticaltInVisionFactor = Vector3.SignedAngle(playerLegToBotEye, playerLegToHeadAlongVision, normal); // When the angle is 90, it means the player looks straight up in the vision, vice versa for -90.
 #if DEBUG_DETAILS
-                                if (player.DebugInfo != null && nearestAI)
+                                if (debugInfo != null && nearestAI)
                                 {
-                                    if (layingVerticaltInVisionFactor >= 90f) player.DebugInfo.lastTiltAngle = (180f - layingVerticaltInVisionFactor);
-                                    else if (layingVerticaltInVisionFactor <= 0)  player.DebugInfo.lastTiltAngle = layingVerticaltInVisionFactor;
+                                    if (layingVerticaltInVisionFactor >= 90f) debugInfo.lastTiltAngle = (180f - layingVerticaltInVisionFactor);
+                                    else if (layingVerticaltInVisionFactor <= 0)  debugInfo.lastTiltAngle = layingVerticaltInVisionFactor;
                                 }
 #endif
 
@@ -576,26 +638,26 @@ namespace ThatsLit
                             }
                             seenSec *= 1 + detailImpact;
 
-                            if (player.DebugInfo != null && nearestAI)
+                            if (debugInfo != null && nearestAI)
                             {
-                                player.DebugInfo.lastTriggeredDetailCoverDirNearest = -eyeToPlayerBody;
+                                debugInfo.lastTriggeredDetailCoverDirNearest = -eyeToPlayerBody;
                             }
                         }
                     }
-                    if (player.DebugInfo != null && nearestAI)
+                    if (debugInfo != null && nearestAI)
                     {
-                        player.DebugInfo.lastFinalDetailScoreNearest = detailScore;
-                        player.DebugInfo.lastDisFactorNearest = disFactor;
+                        debugInfo.lastFinalDetailScoreNearest = detailScore;
+                        debugInfo.lastDisFactorNearest = disFactor;
                     }
                 }
 
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcTo2 = seenSec;
+                    debugInfo.lastCalcTo2 = seenSec;
                 }
                 // BUSH RAT ----------------------------------------------------------------------------------------------------------------
                 /// Overlook when the bot has no idea the player is nearby and the player is sitting inside a bush
-                FoliageInfo? nearestOpt = player.Foliage?.Nearest;
+                FoliageInfo? nearestOpt = playerFoliage?.Nearest;
                 if (ThatsLitPlugin.EnabledBushRatting.Value
                  && !inThermalView && nearestOpt.HasValue && botImpactType != BotImpactType.BOSS
                  && (!__instance.HaveSeen || lastSeenPosDelta > 30f + rand1 * 20f || sinceSeen > 150f + 150f*rand3 && lastSeenPosDelta > 10f + 10f*rand2))
@@ -726,16 +788,16 @@ namespace ThatsLit
                     }
                     var bushRatFactor = Mathf.Clamp01(angleFactor * foliageDisFactor * enemyDisFactor * poseScale * yDeltaFactor);
                     if (gameworld != null && gameworld.IsWinter) bushRatFactor /= 1.15f;
-                    if (player.DebugInfo != null && nearestAI)
+                    if (debugInfo != null && nearestAI)
                     {
-                        player.DebugInfo.lastBushRat = bushRatFactor;
+                        debugInfo.lastBushRat = bushRatFactor;
                     }
                     if (botImpactType == BotImpactType.FOLLOWER || canSeeLight || (canSeeLaser && rand3 < 0.2f))
                         bushRatFactor /= 2f;
                     if (bushRat && bushRatFactor > 0.01f)
                     {
-                        if (player.DebugInfo != null && nearestAI)
-                            player.DebugInfo.IsBushRatting = bushRat;
+                        if (debugInfo != null && nearestAI)
+                            debugInfo.IsBushRatting = bushRat;
                         seenSec = Mathf.Max(seenSec, dis);
                         switch (caution)
                         {
@@ -771,7 +833,7 @@ namespace ThatsLit
 
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcTo3 = seenSec;
+                    debugInfo.lastCalcTo3 = seenSec;
                 }
 
                 /// -0.7 -> 0, -0.8 -> 0.33, -0.9 -> 0.66, -1 -> 1
@@ -850,8 +912,9 @@ namespace ThatsLit
 
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcTo4 = seenSec;
+                    debugInfo.lastCalcTo4 = seenSec;
                 }
+                var ownerMover = owner.Mover;
                 // Vanilla is multiplying the final SeenCoef with 1E-05
                 // Probably to guarantee the continuance of the bot attention
                 // However this includes situations that the player has moved at least a bit and the bot is running/facing side/away
@@ -864,14 +927,14 @@ namespace ThatsLit
                     seenSec += (0.5f - seenSec)
                                 * (rand1 * Mathf.Clamp01(visionAngleDelta / 90f)) // Scale-capped by horizontal vision angle delta
                                 * (rand3 * Mathf.Clamp01(lastSeenPosDelta / 5f)) // Scale-capped by player position delta to last
-                                * (__instance.Owner.Mover?.Sprinting == true ? 1f : 0.75f);
+                                * (ownerMover?.Sprinting == true ? 1f : 0.75f);
                 }
 
                 if (ThatsLitPlugin.EnableMovementImpact.Value)
                 {
-                    if (__instance.Owner.Mover?.Sprinting == true)
+                    if (ownerMover?.Sprinting == true)
                         seenSec *= 1 + (rand2 / (3f - caution * 0.1f)) * Mathf.InverseLerp(30f, 75f, visionAngleDelta); // When facing away (30~75deg), sprinting bots takes up to 33% longer to spot the player
-                    else if (__instance.Owner.Mover != null && !__instance.Owner.Mover.IsMoving)
+                    else if (ownerMover != null && !ownerMover.IsMoving)
                     {
                         float delta = seenSec * (rand4 / (5f + caution * 0.1f)); // When not moving, bots takes up to 20% shorter to spot the player
                         seenSec -= delta;
@@ -886,49 +949,40 @@ namespace ThatsLit
 
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcTo5 = seenSec;
+                    debugInfo.lastCalcTo5 = seenSec;
                 }
                 // ===== Visible Parts
                 // Simulate the situation where part of a player is seen but the bot failed to recognize it due to the lack of full view
                 var visibleParts = 6f; // Starts at 6 in case all parts are not alawys checked
                 var upperVisible = 4;
+                Dictionary<BodyPartType, EnemyPartVision> allPartsVision = null;
                 // The parts' LOS state is from the previous look tick (GetVisibilityChangeSpeedK runs before CalculatePartVisibility).
                 // Only read it when a consumer exists: Body Parts Recognition, or the flashlight reaction's upperVisible gate.
                 if (ThatsLitPlugin.EnableBodyPartsRecognition.Value
                  || (ThatsLitPlugin.EnableExtraFlashLightReaction.Value && canSeeLight && playerFC != null))
                 {
-                    var allPartsVision = _allPartsVisionRef(__instance);
+                    allPartsVision = _allPartsVisionRef(__instance);
                     float occludedParts = 0f;
                     int occludedUpper = 0;
                     int partsWithLos = 0;
                     var activeParts = __instance.AllActiveParts;
                     if (allPartsVision != null && activeParts != null)
-                    foreach (BodyPartType partType in activeParts)
                     {
-                        if (!allPartsVision.TryGetValue(partType, out var pv) || pv == null) continue;
-                        if (pv.HasLineOfSight)
+                        if ((object)activeParts is List<BodyPartType> activeList)
                         {
-                            partsWithLos++;
-                            continue;
+                            int count = activeList.Count;
+                            for (int i = 0; i < count; i++)
+                                AccumulatePartVision(allPartsVision, activeList[i], ref occludedParts, ref occludedUpper, ref partsWithLos);
                         }
-                        switch (partType)
+                        else if ((object)activeParts is BodyPartType[] activeArray)
                         {
-                            case BodyPartType.head:
-                                occludedParts += 0.5f; // easier to recognize
-                                occludedUpper++;
-                                break;
-                            case BodyPartType.body:
-                                occludedParts += 2.0f;
-                                occludedUpper++;
-                                break;
-                            case BodyPartType.leftArm:
-                            case BodyPartType.rightArm:
-                                occludedParts += 1f;
-                                occludedUpper++;
-                                break;
-                            default:
-                                occludedParts += 1f;
-                                break;
+                            for (int i = 0; i < activeArray.Length; i++)
+                                AccumulatePartVision(allPartsVision, activeArray[i], ref occludedParts, ref occludedUpper, ref partsWithLos);
+                        }
+                        else
+                        {
+                            foreach (BodyPartType partType in activeParts)
+                                AccumulatePartVision(allPartsVision, partType, ref occludedParts, ref occludedUpper, ref partsWithLos);
                         }
                     }
                     // No part had LOS on the previous tick => this is the first tick entering LOS and the per-part LOS data
@@ -943,9 +997,9 @@ namespace ThatsLit
                 {
                     var invisiblePartsFactor = Mathf.InverseLerp(6f, 1f, visibleParts);
                     invisiblePartsFactor *= invisiblePartsFactor;
-                    if (player.DebugInfo != null && nearestAI)
+                    if (debugInfo != null && nearestAI)
                     {
-                        player.DebugInfo.lastVisiblePartsFactor = invisiblePartsFactor;
+                        debugInfo.lastVisiblePartsFactor = invisiblePartsFactor;
                     }
                     invisiblePartsFactor *= Mathf.InverseLerp(0f, 45f - caution, visionAngleDelta) * notSeenRecentAndNear * Mathf.InverseLerp(0f, 10f, zoomedDis);
                     if (botImpactType != BotImpactType.DEFAULT)
@@ -954,12 +1008,12 @@ namespace ThatsLit
                     seenSec *= 1f + (0.15f + 0.85f * rand1) * invisiblePartsFactor * 9f;
                 }
 
-                float lastSeenGoalEnemyTime = Time.time - (__instance.Owner?.Memory?.GoalEnemy?.TimeLastSeen ?? 0f);
+                float lastSeenGoalEnemyTime = now - (owner.Memory?.GoalEnemy?.TimeLastSeen ?? 0f);
                 if (ThatsLitPlugin.EnableSimFreeLook.Value && lastSeenGoalEnemyTime > 2f)
                 {
                     // Simulated Free Look
-                    float sin = 0.75f * Mathf.Sin(Time.time / ((float)(1f + caution))) + 0.25f * Mathf.Sin(Time.time);
-                    int focusLUTIndex = (int)((Time.time + sin * 0.5f) / (float)(3f + caution / 5f));
+                    float sin = 0.75f * Mathf.Sin(now / ((float)(1f + caution))) + 0.25f * Mathf.Sin(now);
+                    int focusLUTIndex = (int)((now + sin * 0.5f) / (float)(3f + caution / 5f));
                     focusLUTIndex = ((focusLUTIndex % 61) + 61) % 61;
                     var lutLookup1 = focusLUTs[caution][focusLUTIndex];
                     lutLookup1 += (20f - caution) * sin;
@@ -988,19 +1042,19 @@ namespace ThatsLit
                     var simFocusDeltaFactor = Mathf.InverseLerp(0, 120f, Vector3.Angle(eyeToPlayerBody, simFreeLookDir));
                     simFocusDeltaFactor -= 0.5f;
                     seenSec *= 1f + (0.3f + rand1 * 0.2f) * notSeenRecentAndNear * simFocusDeltaFactor * Mathf.InverseLerp(2f, 6f, lastSeenGoalEnemyTime);
-                    if (player.DebugInfo != null && nearestAI)
+                    if (debugInfo != null && nearestAI)
                     {
-                        player.DebugInfo.lastNearestFocusAngleX = lutLookup1;
-                        player.DebugInfo.lastNearestFocusAngleY = lutLookup2;
+                        debugInfo.lastNearestFocusAngleX = lutLookup1;
+                        debugInfo.lastNearestFocusAngleY = lutLookup2;
                     }
                 }
 
                 seenSec = Mathf.Lerp(seenSec, original, botImpactType == BotImpactType.DEFAULT? 0f : 0.5f);
-            
+
 
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcTo6 = seenSec;
+                    debugInfo.lastCalcTo6 = seenSec;
                 }
 
                 if (seenSec > original) // That's Lit delaying the bot
@@ -1021,46 +1075,63 @@ namespace ThatsLit
                     }
                 }
                 // This probably will let bots stay unaffected until losing the visual.1s => modified
-                if (ThatsLitPlugin.EnableExtraFlashLightReaction.Value && canSeeLight && playerFC != null)
+                if (ThatsLitPlugin.EnableExtraFlashLightReaction.Value && canSeeLight && upperVisible >= 3 && playerFC != null)
                 {
-                    float wCoFacingAngle = Vector3.Angle(-eyeToPlayerBody, playerFC.WeaponDirection);
-                    // If player flashlights directly shining against the bot
-                    if (upperVisible >= 3) // >= 3 upper parts visible
+                    Vector3 weaponDir = playerFC.WeaponDirection;
+                    float wCoFacingAngle = Vector3.Angle(-eyeToPlayerBody, weaponDir);
+                    // If player flashlights directly shining against the bot (>= 3 upper parts visible)
+                    if (wCoFacingAngle < 7.5f) // Shining against the bot
                     {
-                        if (wCoFacingAngle < 7.5f) // Shining against the bot
+                        seenSec *= 1 - 0.75f * Mathf.InverseLerp(7.5f, 0f, wCoFacingAngle) * Mathf.InverseLerp(40f, 7.5f, zoomedDis);
+                        // if (debugInfo != null)
+                        // {
+                        //     debugInfo.flashLightHint++;
+                        // }
+                    }
+                    else if (nearestAI && dis < 15f) // Shining toward somewhere else but close enough
+                    {
+                        seenSec *= 1 - rand4 * 0.4f * Mathf.InverseLerp(15, 1f, dis) * Mathf.InverseLerp(90f, 0f, Vector3.Angle(-weaponDir, botVisionDir));
+                        if (debugInfo != null)
                         {
-                            seenSec *= 1 - 0.75f * Mathf.InverseLerp(7.5f, 0f, wCoFacingAngle) * Mathf.InverseLerp(40f, 7.5f, zoomedDis);
-                            // if (player.DebugInfo != null)
-                            // {
-                            //     player.DebugInfo.flashLightHint++;
-                            // }
-                        }
-                        else if (nearestAI && dis < 15f) // Shining toward somewhere else but close enough
-                        {
-                            seenSec *= 1 - rand4 * 0.4f * Mathf.InverseLerp(15, 1f, dis) * Mathf.InverseLerp(90f, 0f, Vector3.Angle(-playerFC.WeaponDirection, botVisionDir));
-                            if (player.DebugInfo != null)
-                            {
-                                player.DebugInfo.flashLightHint++;
-                            }
+                            debugInfo.flashLightHint++;
                         }
                     }
                 }
 
                 // Anti sniper
-                float sniperHintChance = pPoseFactor * 0.2f * Mathf.InverseLerp(1f, 0f, player.OverheadHaxRatingFactor) * Mathf.InverseLerp(1f, 0f, insideTime) * Mathf.InverseLerp(250f, 25f, zoomedDis) * Mathf.InverseLerp(15f, 1f, visionAngleDeltaHorizontal) * Mathf.InverseLerp(1f, 0f, botVelocity) * Mathf.InverseLerp(5, 30f, eyeToPlayerBody.y);
-                if (rand3 < sniperHintChance)
+                if (eyeToPlayerBody.y > 5f && insideTime < 1f && zoomedDis < 250f && player.OverheadHaxRatingFactor < 1f)
                 {
-                    seenSec = Mathf.Min(seenSec, 1f);
-                    if (player.DebugInfo != null)
+                    if (visionAngleDeltaHorizontal < 0f)
+                        visionAngleDeltaHorizontal = Vector2.Angle(new Vector2(botVisionDir.x, botVisionDir.z), new Vector2(eyeToPlayerBody.x, eyeToPlayerBody.z));
+                    if (visionAngleDeltaHorizontal < 15f)
                     {
-                        player.DebugInfo.sniperHintOffset = eyeToPlayerBody;
-                        player.DebugInfo.sniperHintChance = sniperHintChance;
+                        float botVelSqr = botPlayer.Velocity.sqrMagnitude;
+                        if (botVelSqr < 1f)
+                        {
+                            float botVelFactor = botVelSqr > 0f ? 1f - Mathf.Sqrt(botVelSqr) : 1f;
+                            float sniperHintChance = pPoseFactor * 0.2f
+                                * Mathf.InverseLerp(1f, 0f, player.OverheadHaxRatingFactor)
+                                * Mathf.InverseLerp(1f, 0f, insideTime)
+                                * Mathf.InverseLerp(250f, 25f, zoomedDis)
+                                * Mathf.InverseLerp(15f, 1f, visionAngleDeltaHorizontal)
+                                * botVelFactor
+                                * Mathf.InverseLerp(5f, 30f, eyeToPlayerBody.y);
+                            if (rand3 < sniperHintChance)
+                            {
+                                seenSec = Mathf.Min(seenSec, 1f);
+                                if (debugInfo != null)
+                                {
+                                    debugInfo.sniperHintOffset = eyeToPlayerBody;
+                                    debugInfo.sniperHintChance = sniperHintChance;
+                                }
+                            }
+                        }
                     }
                 }
 
                 if (shouldLogSeenCoef)
                 {
-                    player.DebugInfo.lastCalcTo7 = seenSec;
+                    debugInfo.lastCalcTo7 = seenSec;
                 }
                 // if (nearestAI
                 //  && canSeeLight
@@ -1102,23 +1173,23 @@ namespace ThatsLit
                     if (kOut > 0.0 && kOut <= float.MaxValue && !double.IsNaN(kOut) && !double.IsInfinity(kOut))
                     {
                         __result = (float)kOut;
-                        _lastThresholdBot = __instance.Owner;
-                        _lastThresholdFrame = Time.frameCount;
+                        _lastThresholdBot = owner;
+                        _lastThresholdFrame = frameCount;
                         _lastThresholdVcs = vcs;
-                        _lastThresholdParts = _allPartsVisionRef(__instance);
+                        _lastThresholdParts = allPartsVision ?? _allPartsVisionRef(__instance);
                     }
                 }
 
-                if (player.DebugInfo != null)
+                if (debugInfo != null)
                 {
                     if (shouldLogSeenCoef)
                     {
-                        player.DebugInfo.lastCalcTo8 = seenSec;
-                        player.DebugInfo.lastFactor2 = factor;
-                        player.DebugInfo.rawTerrainScoreSample = detailScoreRaw;
+                        debugInfo.lastCalcTo8 = seenSec;
+                        debugInfo.lastFactor2 = factor;
+                        debugInfo.rawTerrainScoreSample = detailScoreRaw;
                     }
-                    player.DebugInfo.calced++;
-                    player.DebugInfo.calcedLastFrame++;
+                    debugInfo.calced++;
+                    debugInfo.calcedLastFrame++;
                 }
             
 
@@ -1128,6 +1199,41 @@ namespace ThatsLit
                 ThatsLitPlugin.swSeenCoef.Stop();
             }
 
+        }
+
+        private static void AccumulatePartVision(
+            Dictionary<BodyPartType, EnemyPartVision> allPartsVision,
+            BodyPartType partType,
+            ref float occludedParts,
+            ref int occludedUpper,
+            ref int partsWithLos)
+        {
+            if (!allPartsVision.TryGetValue(partType, out var pv) || pv == null)
+                return;
+            if (pv.HasLineOfSight)
+            {
+                partsWithLos++;
+                return;
+            }
+            switch (partType)
+            {
+                case BodyPartType.head:
+                    occludedParts += 0.5f; // easier to recognize
+                    occludedUpper++;
+                    break;
+                case BodyPartType.body:
+                    occludedParts += 2.0f;
+                    occludedUpper++;
+                    break;
+                case BodyPartType.leftArm:
+                case BodyPartType.rightArm:
+                    occludedParts += 1f;
+                    occludedUpper++;
+                    break;
+                default:
+                    occludedParts += 1f;
+                    break;
+            }
         }
 
 
@@ -1160,13 +1266,27 @@ namespace ThatsLit
         [PatchPrefix]
         public static void PatchPrefix(EnemyPartVision __instance, BotOwner owner, bool onSence, bool onSenceGreen, float deltaTime, ref float visibilityChangeSpeedK)
         {
-            if (!ThatsLitPlugin.EnabledMod.Value || owner == null
-             || !ReferenceEquals(owner, SeenCoefPatch._lastThresholdBot)
-             || Time.frameCount != SeenCoefPatch._lastThresholdFrame)
+            var lastBot = SeenCoefPatch._lastThresholdBot;
+            if (ReferenceEquals(lastBot, null) || !ReferenceEquals(owner, lastBot))
+                return;
+
+            if (!(visibilityChangeSpeedK > 1e-6f) || float.IsNaN(visibilityChangeSpeedK) || float.IsInfinity(visibilityChangeSpeedK))
+                return;
+
+            if (deltaTime <= 1e-4f || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime))
+                return;
+
+            if (ReferenceEquals(__instance, null) || !(__instance.HasLineOfSight || onSence || onSenceGreen))
                 return;
 
             var thresholdParts = SeenCoefPatch._lastThresholdParts;
             if (thresholdParts == null)
+                return;
+
+            if (Time.frameCount != SeenCoefPatch._lastThresholdFrame)
+                return;
+
+            if (!ThatsLitPlugin.EnabledMod.Value || owner == null)
                 return;
 
             bool belongsToTarget = false;
@@ -1179,15 +1299,6 @@ namespace ThatsLit
                 }
             }
             if (!belongsToTarget)
-                return;
-
-            if (!(__instance.HasLineOfSight || onSence || onSenceGreen))
-                return;
-
-            if (deltaTime <= 1e-4f || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime))
-                return;
-
-            if (!(visibilityChangeSpeedK > 1e-6f) || float.IsNaN(visibilityChangeSpeedK) || float.IsInfinity(visibilityChangeSpeedK))
                 return;
 
             double vcs = SeenCoefPatch._lastThresholdVcs;
