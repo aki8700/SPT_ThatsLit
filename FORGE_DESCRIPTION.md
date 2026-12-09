@@ -98,10 +98,10 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 ### SPT 4.1 Port & Performance
 
 #### Supported Versions
-- **SPT**: `4.1.x` (built for SPT `4.1.6` / EFT `0.16.9.5.40743`; startup-tested on a Fika Headless host)
-- **SAIN**: `4.5.x` (optional, recommended; startup-tested with `4.5.1`)
-- **COMET**: optional (startup-tested with `1.3.0`; see the COMET tab)
-- **Fika / Headless**: Optional Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon (startup-tested with Fika `2.4.6`)
+- **SPT**: `4.1.x` (built for SPT `4.1.6` / EFT `0.16.9.5.40743`; played in raids on a Fika Headless setup)
+- **SAIN**: `4.5.x` (optional, recommended; raid-tested with `4.5.1`)
+- **COMET**: optional (raid-tested with `1.3.0`; see the COMET tab)
+- **Fika / Headless**: Optional Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon (raid-tested with Fika `2.4.6`)
 
 #### What Changed in This SPT 4.1.x Port
 - **EFT `0.16.9.5.40743` & SAIN `4.5.x` Compatibility**:
@@ -176,15 +176,14 @@ COMET's author reports no personal raid test of either pairing. The SAIN AI vs A
 
 ### Compatibility
 
-Status of other mods with That's Lit `1.416.1`. "Startup-tested" means the mod loaded together with That's Lit on a Fika Headless host (SPT 4.1.6) with no errors in the BepInEx log. It is not a raid test. Mods in the last group were not tested at all.
+Status of other mods with That's Lit `1.416.1`. The port maintainer played raids on SPT 4.1.6 with Fika Headless with all of the mods below installed together and found no problems.
 
 | Status | Mods |
 | --- | --- |
 | Handled in code | **SAIN 4.5.x** (night delay handoff), **COMET** (lighting handoff), **Fika 2.4.x / Headless** (via the Sync addon). See their tabs. |
-| Startup-tested together | ORBIT 3.5.0, ODT Engine Fixes 0.26.1, BotTraversal 2.0.0, DrakiaXYZ Waypoints and BigBrain, SAINPersonalityMixer, MoreBots, Skills Extended, Progressive Bot System (server side) |
-| Can change what the brightness camera measures (not tested) | Lighting and graphics mods (ShadowFlickerFix, AmandsGraphics, HollywoodFX), time and weather changers (SamSWAT Time and Weather Changer), NVG scope or goggle brightness mods (NVGSightDimmer), culling mods (PerfectCulling), and custom maps with their own lighting (Manimal maps). Realism (client side) was not part of the startup test either. |
+| Played together in raids, no issues found | ORBIT 3.5.0, ODT Engine Fixes 0.26.1, BotTraversal 2.0.0, DrakiaXYZ Waypoints and BigBrain, SAINPersonalityMixer, MoreBots, Skills Extended, Progressive Bot System, Realism, ShadowFlickerFix, AmandsGraphics, HollywoodFX, SamSWAT Time and Weather Changer, NVGSightDimmer, PerfectCulling, Manimal maps |
 
-If bots seem too blind or too sharp after adding a mod from the last row, compare with that mod disabled and adjust **2. Darkness / Brightness > Darkness Impact Offset**. Reports are welcome on the [GitHub repository](https://github.com/aki8700/SPT_ThatsLit/issues).
+Lighting, graphics, weather, culling, and custom map mods can change what the brightness camera measures. If bots seem too blind or too sharp with such a mod, compare with that mod disabled and adjust **2. Darkness / Brightness > Darkness Impact Offset**. Reports are welcome on the [GitHub repository](https://github.com/aki8700/SPT_ThatsLit/issues).
 
 Mods that change which bots spawn or what gear they carry (Progressive Bot System, Realism) matter at night: bots need NVGs or lights for night raids to stay balanced.
 
