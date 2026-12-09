@@ -50,6 +50,14 @@ if ($packedFiles.Count -eq 0) {
 }
 
 $syncDll = Join-Path $PSScriptRoot "..\ThatsLit.Sync\bin\Release\net472\ThatsLit.Sync.dll"
+$syncReadme = Join-Path $PSScriptRoot "..\ThatsLit.Sync\README_FIKA_SYNC.txt"
+$licenseFile = Join-Path $PSScriptRoot "..\LICENSE"
+$readmeFile = Join-Path $PSScriptRoot "..\README.md"
+foreach ($required in $syncReadme, $licenseFile, $readmeFile) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+        throw "Missing release file: $required."
+    }
+}
 $archivePath = Join-Path $PSScriptRoot "ThatsLit_${version}_SPT4.1.zip"
 $stagingDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ThatsLit_Pack_" + [System.Guid]::NewGuid().ToString("N"))
 
@@ -61,6 +69,9 @@ try {
     foreach ($file in $packedFiles) {
         Copy-Item -LiteralPath $file.FullName -Destination $coreDest -Force
     }
+    Copy-Item -LiteralPath $licenseFile -Destination $coreDest -Force
+    Copy-Item -LiteralPath $licenseFile -Destination $stagingDir -Force
+    Copy-Item -LiteralPath $readmeFile -Destination $stagingDir -Force
 
     if (Test-Path -LiteralPath $syncDll -PathType Leaf) {
         $syncDllFullPath = (Resolve-Path -LiteralPath $syncDll).ProviderPath
@@ -72,6 +83,7 @@ try {
         $syncDest = Join-Path $stagingDir "Optional_Fika_Sync\BepInEx\plugins\ThatsLit"
         New-Item -ItemType Directory -Path $syncDest -Force | Out-Null
         Copy-Item -LiteralPath $syncDllFullPath -Destination $syncDest -Force
+        Copy-Item -LiteralPath $syncReadme -Destination (Join-Path $stagingDir "Optional_Fika_Sync") -Force
         Write-Host "Included Optional_Fika_Sync: $syncDllFullPath"
     }
     elseif ($AllowMissingSync) {
@@ -85,7 +97,19 @@ try {
         Remove-Item -LiteralPath $archivePath -Force
     }
 
-    Compress-Archive -Path (Join-Path $stagingDir "*") -DestinationPath $archivePath -CompressionLevel Optimal -Force
+    # Compress-Archive on Windows PowerShell 5.1 writes "\" into entry names; write "/" explicitly.
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::Open($archivePath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $root = (Get-Item -LiteralPath $stagingDir).FullName
+        foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File) {
+            $entryName = $file.FullName.Substring($root.Length + 1).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    }
+    finally {
+        $zip.Dispose()
+    }
     Write-Host "Created release archive: $archivePath"
 }
 finally {

@@ -34,7 +34,7 @@ if (-not $dllVersion -or ($dllVersion -ne $version -and -not $dllVersion.StartsW
     throw "Stale DLL detected: expected version '$version' but $assembly has FileVersion '$dllVersion'. Rebuild in Release configuration."
 }
 
-$archive = Join-Path $PSScriptRoot "ThatsLitSync_${version}_SPT4.1.zip"
+$archive = Join-Path $PSScriptRoot "ThatsLitSync_${version}_Fika2.4.zip"
 if (Test-Path -LiteralPath $archive -PathType Leaf) {
     Remove-Item -LiteralPath $archive -Force
 }
@@ -44,7 +44,21 @@ $stagingPluginDir = Join-Path $stagingRoot "BepInEx\plugins\ThatsLit"
 try {
     New-Item -ItemType Directory -Path $stagingPluginDir -Force | Out-Null
     Copy-Item -LiteralPath $assembly -Destination $stagingPluginDir -Force
-    Compress-Archive -Path (Join-Path $stagingRoot "BepInEx") -DestinationPath $archive -CompressionLevel Optimal -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\LICENSE") -Destination $stagingPluginDir -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README_FIKA_SYNC.txt") -Destination $stagingRoot -Force
+    # Compress-Archive on Windows PowerShell 5.1 writes "\" into entry names; write "/" explicitly.
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $root = (Get-Item -LiteralPath $stagingRoot).FullName
+        foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File) {
+            $entryName = $file.FullName.Substring($root.Length + 1).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    }
+    finally {
+        $zip.Dispose()
+    }
     Write-Host "Packed $archive (v$version)"
 }
 finally {
