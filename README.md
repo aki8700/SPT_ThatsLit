@@ -33,7 +33,7 @@
 - Syncs both **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) from clients to the host/headless so bots react accurately to every player in Co-op and Headless raids.
 - Headless (`-batchmode`) skips GPU camera rendering automatically while keeping local foliage checks and synced brightness/terrain scores active for bots.
 
-### Packaging (`1.4100.6`–`1.4100.7`)
+### Packaging (`1.416.1`)
 - The archive now extracts directly into the SPT root. `README.md` and `LICENSE` live in `BepInEx\plugins\ThatsLit\`, and Fika Sync is a separate addon archive instead of an `Optional_Fika_Sync` folder.
 
 ### Stability & Polish (`1.4100.4`–`1.4100.5`)
@@ -54,7 +54,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ## Installation
 
 ### Single-Player (Solo SPT 4.1.x)
-1. Download the release archive (`ThatsLit_1.4100.7_SPT4.1.zip`).
+1. Download the release archive (`ThatsLit_1.416.1_SPT4.1.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).
