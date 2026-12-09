@@ -61,3 +61,9 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+# Release payload files ship byte-identical from any checkout.
+LICENSE text eol=lf
+README.md text eol=lf
+ThatsLit.Core/Packed/** text eol=lf
+ThatsLit.Sync/README_FIKA_SYNC.txt text eol=lf
