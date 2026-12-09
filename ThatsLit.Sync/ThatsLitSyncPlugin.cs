@@ -32,14 +32,14 @@ namespace ThatsLit.Sync
         public const int TarkovVersion = 40743;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "aki8700-ThatsLitSync";
-        public const string ModVersion = "1.416.2";
+        public const string ModVersion = "1.416.1";
         public const string SPTGUID = "com.SPT.core";
         public const string SPTVersion = "4.1.0";
     }
 
     [BepInPlugin("bastudio.thatslit.sync", ModName, ModVersion)]
     [BepInDependency(SPTGUID, SPTVersion)]
-    [BepInDependency("bastudio.thatslit", "1.416.2")]
+    [BepInDependency("bastudio.thatslit", "1.416.1")]
     [BepInDependency("com.fika.core", "2.4.0")]
     [BepInDependency("com.fika.headless", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInProcess(EscapeFromTarkov)]

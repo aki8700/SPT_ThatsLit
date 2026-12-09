@@ -112,7 +112,7 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 - **Optional Fika `2.4.x` + Headless `1.5.x` Support (`ThatsLit.Sync`)**:
   - Full client-to-host synchronization of **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib.
   - Headless (`-batchmode`) automatically bypasses GPU camera creation while keeping foliage and synced client brightness/grass scores active for bots.
-- **Version numbering**: Releases before 1.416.1 were numbered `1.4100.x`. The current line starts at `1.416.1`, which is a plain SemVer number but lower than `1.4100.5`. Delete the old `ThatsLit.Core.dll` / `ThatsLit.Sync.dll` before upgrading. `1.416.1` is the old `1.4100.5` with the archive layout fixed (it extracts straight into the SPT root, and Fika Sync is a separate archive). `1.416.2` has no gameplay change and removes a false error in the BepInEx log caused by a typo in the shipped `empty.thatslitcompat.json` example.
+- **Version numbering**: Releases before 1.416.1 were numbered `1.4100.x`. The current line starts at `1.416.1`, which is a plain SemVer number but lower than `1.4100.5`. Delete the old `ThatsLit.Core.dll` / `ThatsLit.Sync.dll` before upgrading. `1.416.1` is the old `1.4100.5` with the archive layout fixed (it extracts straight into the SPT root, and Fika Sync is a separate archive), the shipped `empty.thatslitcompat.json` example typo fixed (it caused a false error in the BepInEx log), and no gameplay change.
 - **Stability & Polish**:
   - Optional SAIN and COMET compatibility hooks are isolated in individual exception guards, so a third-party update cannot break plugin load. Startup and lifecycle checks are hardened.
   - Logging goes through a single `"That's Lit"` source without per-log stack-trace overhead, and repeated stopwatch warning toasts are suppressed.
@@ -129,7 +129,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ### Installation & Fika
 
 #### Single-Player (Solo SPT 4.1.x)
-1. Download **`ThatsLit_1.416.2_SPT4.1.zip`**.
+1. Download **`ThatsLit_1.416.1_SPT4.1.zip`**.
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.
@@ -172,7 +172,7 @@ COMET's author reports no personal raid test of either pairing. The SAIN AI vs A
 
 ### Compatibility
 
-Status of other mods with That's Lit `1.416.2`. "Startup-tested" means the mod loaded together with That's Lit on a Fika Headless host (SPT 4.1.6) with no errors in the BepInEx log. It is not a raid test. Mods in the last group were not tested at all.
+Status of other mods with That's Lit `1.416.1`. "Startup-tested" means the mod loaded together with That's Lit on a Fika Headless host (SPT 4.1.6) with no errors in the BepInEx log. It is not a raid test. Mods in the last group were not tested at all.
 
 | Status | Mods |
 | --- | --- |
