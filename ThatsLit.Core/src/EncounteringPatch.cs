@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
@@ -23,9 +24,34 @@ namespace ThatsLit.Patches.Vision
         private static readonly AccessTools.FieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>> _allPartsVisionRef
             = TryCreateFieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>>("_allPartsVision");
 
-        private static readonly ConditionalWeakTable<BotAimingData, object> _delayedAimings
-            = new ConditionalWeakTable<BotAimingData, object>();
-        private static readonly object _delayMarker = new object();
+        private sealed class DelayedAimingMark
+        {
+            private int _active = 1;
+
+            public DelayedAimingMark()
+            {
+                Interlocked.Increment(ref _delayedAimingCount);
+            }
+
+            public bool TryConsume()
+            {
+                if (Interlocked.Exchange(ref _active, 0) != 0)
+                {
+                    Interlocked.Decrement(ref _delayedAimingCount);
+                    return true;
+                }
+                return false;
+            }
+
+            ~DelayedAimingMark()
+            {
+                TryConsume();
+            }
+        }
+
+        private static readonly ConditionalWeakTable<BotAimingData, DelayedAimingMark> _delayedAimings
+            = new ConditionalWeakTable<BotAimingData, DelayedAimingMark>();
+        private static int _delayedAimingCount;
 
         private const int ThrottlerPruneThreshold = 256;
         private const float ThrottlerPruneIntervalSec = 60f;
@@ -83,9 +109,24 @@ namespace ThatsLit.Patches.Vision
             _staleThrottlerKeys.Clear();
         }
 
+        private static void MarkDelayedAiming(BotAimingData aiming)
+        {
+            if (aiming == null)
+                return;
+            if (!_delayedAimings.TryGetValue(aiming, out _))
+                _delayedAimings.GetValue(aiming, _ => new DelayedAimingMark());
+        }
+
         internal static bool ConsumeDelayedAimingMark(BotAimingData aiming)
         {
-            return aiming != null && _delayedAimings.Remove(aiming);
+            if (aiming == null || Volatile.Read(ref _delayedAimingCount) <= 0)
+                return false;
+
+            if (!_delayedAimings.TryGetValue(aiming, out var mark))
+                return false;
+
+            _delayedAimings.Remove(aiming);
+            return mark.TryConsume();
         }
 
         /// <summary>
@@ -135,7 +176,7 @@ namespace ThatsLit.Patches.Vision
                     return;
                 aim.SetNextAimingDelay(minDelay);
                 if (ThatsLitPlugin.SAINLoaded)
-                    _delayedAimings.GetValue(bad, _ => _delayMarker);
+                    MarkDelayedAiming(bad);
                 return;
             }
             aim.SetNextAimingDelay(minDelay);
@@ -165,16 +206,25 @@ namespace ThatsLit.Patches.Vision
                 return true; // SKIP. Only works when the player is set to be visible to the bot.
             if (!ThatsLitPlugin.EnabledMod.Value || !ThatsLitPlugin.EnabledEncountering.Value)
                 return true;
-            if (__instance == null
-             || __instance.Person == null
-             || __instance.Owner == null
-             || __instance.Owner.IsDead
-             || __instance.Person.HealthController?.IsAlive != true)
-                return true;
-            if (__instance.IsVisible)
+            if (__instance == null || __instance.IsVisible)
                 return true; // SKIP. Only works when the bot hasn't seen the player. IsVisible means the player is already seen.
 
-            var role = __instance.Owner.Profile?.Info?.Settings?.Role;
+            var person = __instance.Person;
+            var owner = __instance.Owner;
+            if (person == null || owner == null)
+                return true;
+
+            var gameworld = Singleton<ThatsLitGameworld>.Instance;
+            ThatsLitPlayer player = null;
+            if (gameworld?.AllThatsLitPlayers == null
+             || !gameworld.AllThatsLitPlayers.TryGetValue(person, out player)
+             || player == null)
+                return true;
+
+            if (owner.IsDead || person.HealthController?.IsAlive != true)
+                return true;
+
+            var role = owner.Profile?.Info?.Settings?.Role;
             if (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(role))
                 return true;
 
@@ -182,21 +232,15 @@ namespace ThatsLit.Patches.Vision
             if (botImpactType == BotImpactType.BOSS && !ThatsLitPlugin.IncludeBosses.Value)
                 return true;
 
-            var gameworld = Singleton<ThatsLitGameworld>.Instance;
-            ThatsLitPlayer player = null;
-            gameworld?.AllThatsLitPlayers?.TryGetValue(__instance.Person, out player);
-            if (player == null)
-                return true;
-
             ThatsLitPlugin.swEncountering.MaybeResume();
             try
             {
-                var botPlayer = __instance.Owner.GetPlayer;
+                var botPlayer = owner.GetPlayer;
                 if (botPlayer == null)
                     return true;
 
-                var ownerMainParts = __instance.Owner.MainParts;
-                var personMainParts = __instance.Person.MainParts;
+                var ownerMainParts = owner.MainParts;
+                var personMainParts = person.MainParts;
                 if (ownerMainParts == null
                  || !ownerMainParts.TryGetValue(BodyPartType.head, out var botHead)
                  || botHead == null
@@ -230,7 +274,7 @@ namespace ThatsLit.Patches.Vision
                     ? Mathf.Max(0f, Time.time - __instance.PersonalSeenTime)
                     : 1000f;
 
-                Vector3 knownPosVec = __instance.Person.Position - __instance.EnemyLastPosition;
+                Vector3 knownPosVec = person.Position - __instance.EnemyLastPosition;
                 float knownPosSqrMag = knownPosVec.sqrMagnitude;
                 float knownPosDelta = (!float.IsNaN(knownPosSqrMag) && !float.IsInfinity(knownPosSqrMag))
                     ? Mathf.Sqrt(knownPosSqrMag)
@@ -277,9 +321,9 @@ namespace ThatsLit.Patches.Vision
                             vagueSource.y = 0f; // Don't go underground
                         vagueSource += playerBody.Position;
 
-                        string profileId = __instance.Owner.ProfileId;
-                        if (__instance.Owner.Memory != null
-                         && __instance.Owner.Covers != null
+                        string profileId = owner.ProfileId;
+                        if (owner.Memory != null
+                         && owner.Covers != null
                          && gameworld?.singleIdThrottlers != null
                          && !string.IsNullOrEmpty(profileId))
                         {
@@ -289,17 +333,17 @@ namespace ThatsLit.Patches.Vision
                             {
                                 if (player.DebugInfo != null)
                                     player.DebugInfo.signalDanger++;
-                                __instance.Owner.DangerPointsData?.AddPointOfDanger(new PlaceForCheck(vagueSource, PlaceForCheckType.simple), true);
+                                owner.DangerPointsData?.AddPointOfDanger(new PlaceForCheck(vagueSource, PlaceForCheckType.simple), true);
                                 throttler.lastAddedDangerPoint = now;
                                 gameworld.singleIdThrottlers[profileId] = throttler;
                                 PruneSingleIdThrottlersIfNeeded(gameworld.singleIdThrottlers, now);
                             }
                         }
 
-                        if (__instance.Owner.BotsGroup?.CoverPointMaster != null
-                         && __instance.Owner.Memory?.BotCurrentCoverInfo != null)
+                        if (owner.BotsGroup?.CoverPointMaster != null
+                         && owner.Memory?.BotCurrentCoverInfo != null)
                         {
-                            __instance.Owner.Memory.Spotted(false, vagueSource);
+                            owner.Memory.Spotted(false, vagueSource);
                             SuppressCancelledVision(__instance);
                             return false; // Cancel visibility (SetVisible does not only get called for direct vision... ex: for group members)
                         }
@@ -316,7 +360,7 @@ namespace ThatsLit.Patches.Vision
                 float delayThresholdJitter = UnityEngine.Random.Range(-1f, 1f);
                 float delayAimChance = 0.5f * Mathf.InverseLerp(0f, 9f + delayThresholdJitter * 5f, sinceLastSeen)
                                      + 0.5f * Mathf.InverseLerp(0f, 5f, knownPosDelta);
-                if (__instance.Owner.Memory?.GoalEnemy?.Person == player.Player as IPlayer)
+                if (owner.Memory?.GoalEnemy?.Person == player.Player as IPlayer)
                     delayAimChance *= 0.65f;
 
                 float playerVelocityMag = player.Player != null ? player.Player.Velocity.magnitude : 0f;
@@ -327,8 +371,8 @@ namespace ThatsLit.Patches.Vision
                     __state = new State()
                     {
                         triggered = true,
-                        unexpected = __instance.Owner.Memory?.GoalEnemy != __instance && sinceLastSeen > unexpectedRoll * 10f, // Bots can start search without visual so last seen time solely alone is unreliable
-                        botSprinting = __instance.Owner.Mover?.Sprinting ?? false,
+                        unexpected = owner.Memory?.GoalEnemy != __instance && sinceLastSeen > unexpectedRoll * 10f, // Bots can start search without visual so last seen time solely alone is unreliable
+                        botSprinting = owner.Mover?.Sprinting ?? false,
                         visionDeviation = visionDeviation
                     };
                 }

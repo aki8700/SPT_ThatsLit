@@ -43,17 +43,22 @@ namespace ThatsLit
             public Vector3 boundsMax;
         }
 
-        private struct CellEntryPair
+        private struct CellBucket
         {
             public long key;
+            public int start;
+            public int count;
+        }
+
+        private struct CellEntryPair
+        {
+            public int cellId;
             public int entryIdx;
         }
 
         private readonly int _layerMask;
         private readonly BroadphaseEntry[] _entries;
-        private readonly long[] _bucketKeys;
-        private readonly int[] _bucketStarts;
-        private readonly int[] _bucketCounts;
+        private readonly CellBucket[] _buckets;
         private readonly int _bucketMask;
         private readonly int[] _cellEntries;
         private readonly int[] _oversizedEntries;
@@ -65,9 +70,7 @@ namespace ThatsLit
         private FoliageSpatialGrid(
             int layerMask,
             BroadphaseEntry[] entries,
-            long[] bucketKeys,
-            int[] bucketStarts,
-            int[] bucketCounts,
+            CellBucket[] buckets,
             int[] cellEntries,
             int[] oversizedEntries,
             int cellCount,
@@ -75,10 +78,8 @@ namespace ThatsLit
         {
             _layerMask = layerMask;
             _entries = entries;
-            _bucketKeys = bucketKeys;
-            _bucketStarts = bucketStarts;
-            _bucketCounts = bucketCounts;
-            _bucketMask = bucketKeys.Length - 1;
+            _buckets = buckets;
+            _bucketMask = buckets.Length - 1;
             _cellEntries = cellEntries;
             _oversizedEntries = oversizedEntries;
             CellCount = cellCount;
@@ -116,9 +117,14 @@ namespace ThatsLit
             }
 
             var entriesList = new List<BroadphaseEntry>(1024);
-            var cellCounts = new Dictionary<long, int>(2048);
+            var cellToId = new Dictionary<long, int>(2048);
+            var cellKeys = new List<long>(2048);
+            var cellCounts = new List<int>(2048);
             var cellPairs = new List<CellEntryPair>(4096);
             var oversizedList = new List<int>();
+            var verifiedSafeParents = new HashSet<Transform>();
+            var walkScratch = new List<Transform>(16);
+            var meshBoundsCache = new Dictionary<Mesh, Bounds>(64);
 
             float worldMinX = float.PositiveInfinity;
             float worldMaxX = float.NegativeInfinity;
@@ -132,15 +138,45 @@ namespace ThatsLit
                 Collider c = allColliders[i];
                 if (c == null) continue;
                 GameObject go = c.gameObject;
-                if (!go.scene.IsValid()) continue;
+                // Check layer mask before go.scene.IsValid() to avoid scene ICalls on non-foliage colliders.
                 if ((mask & (1 << go.layer)) == 0) continue;
+                if (!go.scene.IsValid()) continue;
 
-                // Player-root colliders (layer 8) are skipped by vanilla UpdateFoliageScore and cannot contribute score.
-                if (go.transform.root.gameObject.layer == 8) continue;
+                // Single-pass parent-hierarchy walk to detect both player-root (layer 8) and ancestor Rigidbodies,
+                // caching verified non-player-root, Rigidbody-free parent containers across sibling foliage colliders.
+                Transform t = go.transform;
+                Transform cur = t;
+                bool hasRbInHierarchy = false;
+                bool reachedSafeParent = false;
+                walkScratch.Clear();
+                while (cur != null)
+                {
+                    if (verifiedSafeParents.Contains(cur))
+                    {
+                        reachedSafeParent = true;
+                        break;
+                    }
+                    if (rbTransforms != null && rbTransforms.Contains(cur))
+                        hasRbInHierarchy = true;
+                    walkScratch.Add(cur);
+                    cur = cur.parent;
+                }
+
+                if (!reachedSafeParent)
+                {
+                    // Player-root colliders (layer 8) are skipped by vanilla UpdateFoliageScore and cannot contribute score.
+                    Transform root = walkScratch[walkScratch.Count - 1];
+                    if (root.gameObject.layer == 8) continue;
+                    if (!hasRbInHierarchy)
+                    {
+                        for (int w = 1; w < walkScratch.Count; w++)
+                            verifiedSafeParents.Add(walkScratch[w]);
+                    }
+                }
 
                 // If any non-player dynamic (Rigidbody) collider exists on foliageLayerMask, fall back cleanly to PhysX.
                 // Check both attachedRigidbody and parent hierarchy so inactive dynamic colliders are also caught.
-                if (c.attachedRigidbody != null || HasRigidbodyInParentHierarchy(go.transform, rbTransforms))
+                if (hasRbInHierarchy || c.attachedRigidbody != null)
                     return null;
 
                 // Vanilla UpdateFoliageScore skips TerrainCollider when scoring; it cannot contribute score on its own.
@@ -148,7 +184,7 @@ namespace ThatsLit
 
                 // Compute a mathematically conservative 3D world AABB (works even if inactive, rotated, negative-scaled, or sheared).
                 // Empty MeshColliders (sharedMesh == null) have no geometry and are skipped; unknown inactive colliders fall back to PhysX.
-                AabbResult aabbResult = ComputeConservativeAabb(c, out Vector3 boundsMin, out Vector3 boundsMax);
+                AabbResult aabbResult = ComputeConservativeAabb(c, go, t, meshBoundsCache, out Vector3 boundsMin, out Vector3 boundsMax);
                 if (aabbResult == AabbResult.Skip)
                     continue;
                 if (aabbResult != AabbResult.Ok)
@@ -201,17 +237,20 @@ namespace ThatsLit
                     for (int cz = minCz; cz <= maxCz; cz++)
                     {
                         long key = PackCellKey(cx, cz);
-                        if (cellCounts.TryGetValue(key, out int existingCount))
+                        if (!cellToId.TryGetValue(key, out int cellId))
                         {
-                            cellCounts[key] = existingCount + 1;
+                            if (cellKeys.Count >= MaxUniqueCells)
+                                return null;
+                            cellId = cellKeys.Count;
+                            cellToId.Add(key, cellId);
+                            cellKeys.Add(key);
+                            cellCounts.Add(1);
                         }
                         else
                         {
-                            if (cellCounts.Count >= MaxUniqueCells)
-                                return null;
-                            cellCounts[key] = 1;
+                            cellCounts[cellId]++;
                         }
-                        cellPairs.Add(new CellEntryPair { key = key, entryIdx = entryIdx });
+                        cellPairs.Add(new CellEntryPair { cellId = cellId, entryIdx = entryIdx });
                     }
                 }
             }
@@ -219,7 +258,7 @@ namespace ThatsLit
             if (entriesList.Count == 0)
                 return null;
 
-            int uniqueCells = cellCounts.Count;
+            int uniqueCells = cellKeys.Count;
             int tableSize = 16;
             int minTableSize = Math.Max(16, uniqueCells * 2);
             while (tableSize < minTableSize && tableSize < MaxTableSize)
@@ -228,74 +267,47 @@ namespace ThatsLit
                 return null;
 
             int totalCellRefs = cellPairs.Count;
-            var bucketKeys = new long[tableSize];
-            var bucketStarts = new int[tableSize];
-            var bucketCounts = new int[tableSize];
+            var buckets = new CellBucket[tableSize];
             var cellEntries = new int[totalCellRefs];
+            var cellWritePos = new int[uniqueCells];
             int maskBits = tableSize - 1;
             int writePos = 0;
 
             // Pass 1: assign open-addressed slots and prefix-sum CSR bucket ranges.
-            foreach (var kv in cellCounts)
+            for (int cid = 0; cid < uniqueCells; cid++)
             {
-                long key = kv.Key;
-                int count = kv.Value;
+                long key = cellKeys[cid];
+                int count = cellCounts[cid];
 
                 int slot = HashKey(key, maskBits);
-                while (bucketCounts[slot] != 0)
+                while (buckets[slot].count != 0)
                     slot = (slot + 1) & maskBits;
 
-                bucketKeys[slot] = key;
-                bucketStarts[slot] = writePos;
-                bucketCounts[slot] = count;
+                buckets[slot] = new CellBucket
+                {
+                    key = key,
+                    start = writePos,
+                    count = count
+                };
+                cellWritePos[cid] = writePos;
                 writePos += count;
             }
 
-            // Pass 2: scatter flat cellPairs directly into CSR cellEntries without per-cell List<int> allocations.
+            // Pass 2: scatter flat cellPairs directly into CSR cellEntries via O(1) cellId indexing.
             for (int i = 0; i < totalCellRefs; i++)
             {
                 CellEntryPair pair = cellPairs[i];
-                long key = pair.key;
-                int slot = HashKey(key, maskBits);
-                while (bucketCounts[slot] == 0 || bucketKeys[slot] != key)
-                    slot = (slot + 1) & maskBits;
-
-                cellEntries[bucketStarts[slot]++] = pair.entryIdx;
-            }
-
-            // Restore bucketStarts back to the beginning of each CSR slice.
-            for (int slot = 0; slot < tableSize; slot++)
-            {
-                int count = bucketCounts[slot];
-                if (count != 0)
-                    bucketStarts[slot] -= count;
+                cellEntries[cellWritePos[pair.cellId]++] = pair.entryIdx;
             }
 
             return new FoliageSpatialGrid(
                 mask,
                 entriesList.ToArray(),
-                bucketKeys,
-                bucketStarts,
-                bucketCounts,
+                buckets,
                 cellEntries,
                 oversizedList.ToArray(),
                 uniqueCells,
                 worldMinX, worldMaxX, worldMinY, worldMaxY, worldMinZ, worldMaxZ);
-        }
-
-        private static bool HasRigidbodyInParentHierarchy(Transform transform, HashSet<Transform> rbTransforms)
-        {
-            if (rbTransforms == null || rbTransforms.Count == 0)
-                return false;
-
-            Transform current = transform;
-            while (current != null)
-            {
-                if (rbTransforms.Contains(current))
-                    return true;
-                current = current.parent;
-            }
-            return false;
         }
 
         /// <summary>
@@ -304,19 +316,40 @@ namespace ThatsLit
         /// For Sphere/Capsule, uses Gershgorin's theorem on the Gram matrix (sqrt(||A^T A||_inf) >= ||A||_2),
         /// which is a guaranteed upper bound on maximum vector stretching for any 3x3 linear map.
         /// </summary>
-        private static AabbResult ComputeConservativeAabb(Collider c, out Vector3 boundsMin, out Vector3 boundsMax)
+        private static AabbResult ComputeConservativeAabb(
+            Collider c,
+            GameObject go,
+            Transform t,
+            Dictionary<Mesh, Bounds> meshBoundsCache,
+            out Vector3 boundsMin,
+            out Vector3 boundsMax)
         {
             boundsMin = default;
             boundsMax = default;
-            Transform t = c.transform;
-            Matrix4x4 m = t.localToWorldMatrix;
 
             // If active & enabled, we also union with PhysX's own c.bounds for guaranteed conservatism.
-            bool hasPhysxBounds = c.enabled && c.gameObject.activeInHierarchy;
-            Bounds physxBounds = hasPhysxBounds ? c.bounds : default;
+            bool hasValidPhysxBounds = false;
+            Vector3 physxMin = default;
+            Vector3 physxMax = default;
+            if (c.enabled && go.activeInHierarchy)
+            {
+                Bounds physxBounds = c.bounds;
+                if (physxBounds.size.sqrMagnitude > 0f)
+                {
+                    Vector3 pMin = physxBounds.min;
+                    Vector3 pMax = physxBounds.max;
+                    if (IsFinite(pMin) && IsFinite(pMax))
+                    {
+                        hasValidPhysxBounds = true;
+                        physxMin = pMin;
+                        physxMax = pMax;
+                    }
+                }
+            }
 
             if (c is SphereCollider sc)
             {
+                Matrix4x4 m = t.localToWorldMatrix;
                 Vector3 center = m.MultiplyPoint3x4(sc.center);
                 float scaleBound = ComputeConservativeStretchBound(m);
                 float r = Mathf.Abs(sc.radius) * scaleBound;
@@ -328,6 +361,7 @@ namespace ThatsLit
             }
             else if (c is BoxCollider bc)
             {
+                Matrix4x4 m = t.localToWorldMatrix;
                 Bounds b = TransformLocalBox(bc.center, new Vector3(Mathf.Abs(bc.size.x), Mathf.Abs(bc.size.y), Mathf.Abs(bc.size.z)) * 0.5f, m);
                 if (!IsFinite(b.min) || !IsFinite(b.max))
                     return AabbResult.Fallback;
@@ -336,6 +370,7 @@ namespace ThatsLit
             }
             else if (c is CapsuleCollider cc)
             {
+                Matrix4x4 m = t.localToWorldMatrix;
                 Vector3 center = m.MultiplyPoint3x4(cc.center);
                 float scaleBound = ComputeConservativeStretchBound(m);
                 float maxLocalExtent = Mathf.Max(Mathf.Abs(cc.height) * 0.5f, Mathf.Abs(cc.radius));
@@ -351,17 +386,22 @@ namespace ThatsLit
                 Mesh sharedMesh = mc.sharedMesh;
                 if (sharedMesh == null)
                     return AabbResult.Skip;
-                Bounds localB = sharedMesh.bounds;
+                if (!meshBoundsCache.TryGetValue(sharedMesh, out Bounds localB))
+                {
+                    localB = sharedMesh.bounds;
+                    meshBoundsCache[sharedMesh] = localB;
+                }
+                Matrix4x4 m = t.localToWorldMatrix;
                 Bounds b = TransformLocalBox(localB.center, localB.extents, m);
                 if (!IsFinite(b.min) || !IsFinite(b.max))
                     return AabbResult.Fallback;
                 boundsMin = b.min;
                 boundsMax = b.max;
             }
-            else if (hasPhysxBounds && physxBounds.size.sqrMagnitude > 0f && IsFinite(physxBounds.min) && IsFinite(physxBounds.max))
+            else if (hasValidPhysxBounds)
             {
-                boundsMin = physxBounds.min;
-                boundsMax = physxBounds.max;
+                boundsMin = physxMin;
+                boundsMax = physxMax;
             }
             else
             {
@@ -369,10 +409,10 @@ namespace ThatsLit
                 return AabbResult.Fallback;
             }
 
-            if (hasPhysxBounds && physxBounds.size.sqrMagnitude > 0f && IsFinite(physxBounds.min) && IsFinite(physxBounds.max))
+            if (hasValidPhysxBounds)
             {
-                boundsMin = Vector3.Min(boundsMin, physxBounds.min);
-                boundsMax = Vector3.Max(boundsMax, physxBounds.max);
+                boundsMin = Vector3.Min(boundsMin, physxMin);
+                boundsMax = Vector3.Max(boundsMax, physxMax);
             }
 
             // Small safety epsilon against float precision mismatch with PhysX broadphase.
@@ -421,7 +461,7 @@ namespace ThatsLit
             }
 
             float radiusSq = radius * radius;
-            bool hitTriggers = Physics.queriesHitTriggers;
+            int hitTriggersState = -1; // -1: unknown, 0: false, 1: true
 
             for (int cx = minCx; cx <= maxCx; cx++)
             {
@@ -431,17 +471,16 @@ namespace ThatsLit
                     int slot = HashKey(key, _bucketMask);
                     while (true)
                     {
-                        int count = _bucketCounts[slot];
-                        if (count == 0)
+                        CellBucket bucket = _buckets[slot];
+                        if (bucket.count == 0)
                             break;
-                        if (_bucketKeys[slot] == key)
+                        if (bucket.key == key)
                         {
-                            int start = _bucketStarts[slot];
-                            int end = start + count;
-                            for (int i = start; i < end; i++)
+                            int end = bucket.start + bucket.count;
+                            for (int i = bucket.start; i < end; i++)
                             {
                                 int entryIdx = _cellEntries[i];
-                                if (PotentiallyMatches(ref _entries[entryIdx], center, radiusSq, hitTriggers))
+                                if (PotentiallyMatches(ref _entries[entryIdx], center, radiusSq, ref hitTriggersState))
                                     return true;
                             }
                             break;
@@ -454,14 +493,14 @@ namespace ThatsLit
             for (int i = 0; i < _oversizedEntries.Length; i++)
             {
                 int entryIdx = _oversizedEntries[i];
-                if (PotentiallyMatches(ref _entries[entryIdx], center, radiusSq, hitTriggers))
+                if (PotentiallyMatches(ref _entries[entryIdx], center, radiusSq, ref hitTriggersState))
                     return true;
             }
 
             return false;
         }
 
-        private bool PotentiallyMatches(ref BroadphaseEntry e, Vector3 center, float radiusSq, bool hitTriggers)
+        private bool PotentiallyMatches(ref BroadphaseEntry e, Vector3 center, float radiusSq, ref int hitTriggersState)
         {
             if (SqrDistPointToAabb(center, e.boundsMin, e.boundsMax) > radiusSq)
                 return false;
@@ -472,7 +511,9 @@ namespace ThatsLit
             GameObject go = c.gameObject;
             if (!go.activeInHierarchy)
                 return false;
-            if (!hitTriggers && c.isTrigger)
+            if (hitTriggersState < 0)
+                hitTriggersState = Physics.queriesHitTriggers ? 1 : 0;
+            if (hitTriggersState == 0 && c.isTrigger)
                 return false;
             if ((_layerMask & (1 << go.layer)) == 0)
                 return false;

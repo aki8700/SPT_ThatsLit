@@ -382,27 +382,23 @@ namespace ThatsLit
         {
             if (player == null || !tex.IsCreated) return;
 
-            // Persistent buffers: completes any in-flight count first, then zero-clears counted/lum
-            // (same initial state as the former freshly allocated ClearMemory TempJob arrays).
+            // Persistent buffers: completes any in-flight count first and lazily allocates counted/lum.
             player.PrepareBuffers();
-            NativeArray<float> thresholds = player.persistentThresholds;
-            thresholds[0] = thresholdShine;
-            thresholds[1] = thresholdHigh;
-            thresholds[2] = thresholdHighMid;
-            thresholds[3] = thresholdMid;
-            thresholds[4] = thresholdMidLow;
-            thresholds[5] = thresholdLow;
 
             player.PixelCountingJob = new PlayerLitScoreProfile.CountPixelsJob()
             {
-                thresholds = thresholds,
                 tex = tex,
                 counted = player.persistentCounted,
-                lum = player.persistentLum
+                lum = player.persistentLum,
+                thS = thresholdShine,
+                thH = thresholdHigh,
+                thHM = thresholdHighMid,
+                thM = thresholdMid,
+                thML = thresholdMidLow,
+                thL = thresholdLow
             };
-            player.CountingJobHandle = player.PixelCountingJob.Schedule(tex.Length, Mathf.Max(1, tex.Length / 64));
+            player.CountingJobHandle = player.PixelCountingJob.Schedule();
             player.hasPendingCount = true;
-            // Logger.LogInfo(string.Format("F{0} Counting {1} px in batches of {2}", Time.frameCount, tex.Length, tex.Length / 64));
         }
         protected bool CompleteCountPixels(PlayerLitScoreProfile player, out int shine, out int high, out int highMid, out int mid, out int midLow, out int low, out int dark, out float lum, out float lumNonDark, out int valid)
         {
@@ -416,7 +412,7 @@ namespace ThatsLit
             {
                 job.tex = default;
                 player.PixelCountingJob = job;
-                if (player.hasPendingCount || player.persistentThresholds.IsCreated || player.persistentCounted.IsCreated || player.persistentLum.IsCreated)
+                if (player.hasPendingCount || player.persistentCounted.IsCreated || player.persistentLum.IsCreated)
                     player.DisposeBuffers(); // A proxy never counts locally
                 return false;
             }
@@ -455,26 +451,21 @@ namespace ThatsLit
             player.hasPendingCount = false;
 
             // Persistent buffers are kept for the next readback (released in PlayerLitScoreProfile.DisposeBuffers()).
-            if (job.lum.IsCreated) for (int i = 0; i < job.lum.Length; i += 2)
+            if (job.lum.IsCreated && job.lum.Length >= 2)
             {
-                lum += job.lum[i];
-                lumNonDark += job.lum[i + 1];
+                lum = job.lum[0];
+                lumNonDark = job.lum[1];
             }
-            if (job.counted.IsCreated)
-            for (int i = 0; i < job.counted.Length; i += 8)
+            if (job.counted.IsCreated && job.counted.Length >= 8)
             {
-                if (job.counted[i+7] == 0) continue;
-                shine += job.counted[i];
-                high += job.counted[i+1];
-                highMid += job.counted[i+2];
-                mid += job.counted[i+3];
-                midLow += job.counted[i+4];
-                low += job.counted[i+5];
-                dark += job.counted[i+6];
-                valid += job.counted[i+7];
-                // Logger.LogInfo(string.Format("F{0} #{9}---{1} {2} {3} {4} {5} {6} {7} {8}",
-                                // Time.frameCount, job.counted[i], job.counted[i+1], job.counted[i+2], job.counted[i+3],
-                                // job.counted[i+4], job.counted[i+5], job.counted[i+6], job.counted[i+7], i/8));
+                shine = job.counted[0];
+                high = job.counted[1];
+                highMid = job.counted[2];
+                mid = job.counted[3];
+                midLow = job.counted[4];
+                low = job.counted[5];
+                dark = job.counted[6];
+                valid = job.counted[7];
             }
             int angleIdx = player.pendingCountAngleIndex;
             if ((uint)angleIdx >= 6u) angleIdx = 0;
@@ -757,7 +748,7 @@ namespace ThatsLit
     {
         
         protected override float MinBaseAmbienceScore => -0.7f;
-        protected override float NonCloudinessBaseAmbienceScoreImpact { get => 0.15f; }
+        protected override float NonCloudinessBaseAmbienceScoreImpact => 0.15f;
         protected override float MaxMoonlightScore => 0.2f;
         protected override float PixelLumScoreScale { get => 2.2f; }
         protected override float BunkerBaseAmbienceTarget { get => -0.45f; }
@@ -783,6 +774,11 @@ namespace ThatsLit
             public float TimeEnterOrLeaveParking { get; set; }
             public float ParkingTransitionFactor => parkingBlend;
             public bool IsOverhead { get; set; }
+            internal bool hasCachedOverhead;
+            internal Vector3 lastHeadPos;
+            internal float lastOverheadCheckTime;
+            internal bool cachedIsOverhead;
+            internal bool cachedIsParking;
 
             internal void UpdateParkingBlend(bool inParking, float deltaTime)
             {
@@ -838,19 +834,43 @@ namespace ThatsLit
             var mainParts = player.Player?.Player?.MainParts;
             if (mainParts != null
              && mainParts.TryGetValue(BodyPartType.head, out var headPart)
-             && headPart != null
-             && Physics.Raycast(new Ray(headPart.Position, Vector3.up), out var hit, 5, LayersMaskController.LowPolyColliderLayerMask))
+             && headPart != null)
             {
-                data.IsOverhead = true;
-                if (player.Player.transform.position.y < 23.5f)
+                Vector3 headPos = headPart.Position;
+                float now = Time.time;
+                if (data.hasCachedOverhead
+                 && (headPos - data.lastHeadPos).sqrMagnitude < 0.01f
+                 && now >= data.lastOverheadCheckTime
+                 && now - data.lastOverheadCheckTime < 0.5f)
                 {
-                    var scene = hit.transform.gameObject.scene;
-                    if (!parkingScenes.TryGetValue(scene.handle, out isParking))
-                    {
-                        isParking = scene.name == "Shopping_Mall_parking_work";
-                        parkingScenes[scene.handle] = isParking;
-                    }
+                    data.IsOverhead = data.cachedIsOverhead;
+                    isParking = data.cachedIsParking;
                 }
+                else
+                {
+                    if (Physics.Raycast(new Ray(headPos, Vector3.up), out var hit, 5, LayersMaskController.LowPolyColliderLayerMask))
+                    {
+                        data.IsOverhead = true;
+                        if (player.Player.transform.position.y < 23.5f)
+                        {
+                            var scene = hit.transform.gameObject.scene;
+                            if (!parkingScenes.TryGetValue(scene.handle, out isParking))
+                            {
+                                isParking = scene.name == "Shopping_Mall_parking_work";
+                                parkingScenes[scene.handle] = isParking;
+                            }
+                        }
+                    }
+                    data.lastHeadPos = headPos;
+                    data.lastOverheadCheckTime = now;
+                    data.cachedIsOverhead = data.IsOverhead;
+                    data.cachedIsParking = isParking;
+                    data.hasCachedOverhead = true;
+                }
+            }
+            else
+            {
+                data.hasCachedOverhead = false;
             }
 
             data.UpdateParkingBlend(isParking, Time.deltaTime);

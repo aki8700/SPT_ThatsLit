@@ -25,14 +25,19 @@ namespace ThatsLit
         private const float ThrottlerEntryTtl = 60f;
         private const int ThrottlerPruneMinCount = 64;
         private const int ThrottlerHardLimit = 512;
+        private const float PlayerScanInterval = 0.25f;
+        private float _nextPlayerScanTime = float.NegativeInfinity;
         private float _nextThrottlerPruneTime;
         private readonly List<string> _staleThrottlerKeys = new List<string>();
 
         private void Update()
         {
             if (!Singleton<GameWorld>.Instantiated) return;
-            PruneSingleIdThrottlersIfNeeded();
+            float now = Time.time;
+            PruneSingleIdThrottlersIfNeeded(now);
+            if (now < _nextPlayerScanTime) return;
             if (!ThatsLitPlayer.CanLoad()) return;
+            _nextPlayerScanTime = now + PlayerScanInterval;
             var players = GameWorld?.AllAlivePlayersList;
             if (players == null || AllThatsLitPlayers == null) return;
             for (int i = 0; i < players.Count; i++)
@@ -46,12 +51,10 @@ namespace ThatsLit
             }
         }
 
-        private void PruneSingleIdThrottlersIfNeeded()
+        private void PruneSingleIdThrottlersIfNeeded(float now)
         {
             if (singleIdThrottlers == null || singleIdThrottlers.Count <= ThrottlerPruneMinCount)
                 return;
-
-            float now = Time.time;
             if (now < _nextThrottlerPruneTime && singleIdThrottlers.Count <= ThrottlerHardLimit)
                 return;
             _nextThrottlerPruneTime = now + ThrottlerPruneInterval;
@@ -124,6 +127,11 @@ namespace ThatsLit
             terrainProxies.Clear();
             terrainDetailManagers.Clear();
             terrainSpatialPartitions.Clear();
+            Array.Clear(_neighborCache, 0, _neighborCache.Length);
+            Array.Clear(_cellProne, 0, _cellProne.Length);
+            Array.Clear(_cellRegular, 0, _cellRegular.Length);
+            _nextPlayerScanTime = float.NegativeInfinity;
+            ResetWeatherCache();
 
             bool wasActive = Singleton<ThatsLitGameworld>.Instance == this;
             if (wasActive)
@@ -152,7 +160,9 @@ namespace ThatsLit
         {
             foliageLayerMask = LayerMask.GetMask("Foliage", "Grass", "PlayerSpiritAura");
             singleIdThrottlers = new();
+            _nextPlayerScanTime = float.NegativeInfinity;
             _nextThrottlerPruneTime = Time.time + ThrottlerPruneInterval;
+            ResetWeatherCache();
 
             Singleton<ThatsLitGameworld>.Instance = this;
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -243,19 +253,51 @@ namespace ThatsLit
         }
 
 
+        private const float WeatherCacheTtl = 0.2f;
+        private float _weatherCacheExpireTime = float.NegativeInfinity;
+        private float _cachedFog;
+        private float _cachedRain;
+        private float _cachedCloud;
+
+        private void ResetWeatherCache()
+        {
+            _weatherCacheExpireTime = float.NegativeInfinity;
+            _cachedFog = 0f;
+            _cachedRain = 0f;
+            _cachedCloud = 0f;
+        }
+
         internal void GetWeatherStats(out float fog, out float rain, out float cloud)
         {
+            float now = Time.time;
+            if (now < _weatherCacheExpireTime)
+            {
+                fog = _cachedFog;
+                rain = _cachedRain;
+                cloud = _cachedCloud;
+                return;
+            }
+
             var wc = WeatherController.Instance;
             var curve = wc != null ? wc.WeatherCurve : null;
             if (curve == null)
             {
-                fog = rain = cloud = 0f;
-                return;
+                _cachedFog = _cachedRain = _cachedCloud = 0f;
+            }
+            else
+            {
+                float f = curve.Fog;
+                float r = curve.Rain;
+                float c = curve.Cloudiness;
+                _cachedFog = (float.IsNaN(f) || float.IsInfinity(f)) ? 0f : f;
+                _cachedRain = (float.IsNaN(r) || float.IsInfinity(r)) ? 0f : r;
+                _cachedCloud = (float.IsNaN(c) || float.IsInfinity(c)) ? 0f : c;
             }
 
-            fog = curve.Fog;
-            rain = curve.Rain;
-            cloud = curve.Cloudiness;
+            _weatherCacheExpireTime = now + WeatherCacheTtl;
+            fog = _cachedFog;
+            rain = _cachedRain;
+            cloud = _cachedCloud;
         }
         private LayerMask foliageLayerMask;// PlayerSpiritAura is Visceral Bodies compat
         private FoliageSpatialGrid _foliageSpatialGrid;
@@ -266,6 +308,8 @@ namespace ThatsLit
             // Additive map subscenes can add static foliage colliders after initial scan; invalidate so next query rebuilds.
             _foliageSpatialGrid = null;
             _foliageGridAttempted = false;
+            _nextPlayerScanTime = float.NegativeInfinity;
+            ResetWeatherCache();
         }
 
         private void OnSceneUnloaded(Scene scene)
@@ -280,6 +324,11 @@ namespace ThatsLit
             detailPrototypeCache.Clear();
             lastTerrainCollider = null;
             lastColliderTerrain = null;
+            Array.Clear(_neighborCache, 0, _neighborCache.Length);
+            Array.Clear(_cellProne, 0, _cellProne.Length);
+            Array.Clear(_cellRegular, 0, _cellRegular.Length);
+            _nextPlayerScanTime = float.NegativeInfinity;
+            ResetWeatherCache();
         }
 
         // Same pattern/replacement as the former per-call static Regex.Replace; RegexOptions.Compiled does not change matching semantics.
@@ -336,13 +385,14 @@ namespace ThatsLit
         {
             if (player == null) return;
 
-            if (Time.time < player.LastCheckedTime + 0.45f)
+            float now = Time.time;
+            if (now < player.LastCheckedTime + 0.45f)
                 return;
             // Skip if basically standing still
             if ((bodyPos - player.LastCheckedPos).sqrMagnitude < 0.0025f)
                 return;
 
-            player.Reset(Time.time, bodyPos);
+            player.Reset(now, bodyPos);
 
             if (foliageUnavailable) return;
 
@@ -365,85 +415,99 @@ namespace ThatsLit
 
             int castedCount = Physics.OverlapSphereNonAlloc(bodyPos, 4f, player.CastedFoliageColliders, foliageLayerMask);
             int validCount = 0;
+            float foliageScore = 0f;
+            bool singleSample = ThatsLitPlugin.FoliageSamples.Value == 1;
+            var foliageArr = player.Foliage;
+            int foliageLength = foliageArr != null ? foliageArr.Length : 0;
+            float bestSqrDis = float.PositiveInfinity;
+            bool hasBest = false;
 
             for (int i = 0; i < castedCount; i++)
             {
                 Collider casted = player.CastedFoliageColliders[i];
-                if (casted == null) continue;
-                if (casted.gameObject.transform.root.gameObject.layer == 8) continue; // Somehow sometimes player spines are tagged PlayerSpiritAura, VB or vanilla?
-                if (casted is TerrainCollider) continue; // Somehow sometimes terrains can be casted
-                Vector3 bodyToFoliage = casted.transform.position - bodyPos;
+                if (casted == null || casted is TerrainCollider) continue; // Somehow sometimes terrains can be casted
+                Transform castedTransform = casted.transform;
+                Transform rootTransform = castedTransform.root;
+                if (rootTransform != null && rootTransform.gameObject.layer == 8) continue; // Somehow sometimes player spines are tagged PlayerSpiritAura, VB or vanilla?
 
-                float dis = bodyToFoliage.magnitude;
-                if (dis < 0.25f) player.FoliageScore += 1f;
-                else if (dis < 0.35f) player.FoliageScore += 0.9f;
-                else if (dis < 0.5f) player.FoliageScore += 0.8f;
-                else if (dis < 0.6f) player.FoliageScore += 0.7f;
-                else if (dis < 0.7f) player.FoliageScore += 0.5f;
-                else if (dis < 1f) player.FoliageScore += 0.3f;
-                else if (dis < 2f) player.FoliageScore += 0.2f;
-                else player.FoliageScore += 0.1f;
+                Vector3 bodyToFoliage = castedTransform.position - bodyPos;
+                float sqrDis = bodyToFoliage.sqrMagnitude;
+                if (sqrDis < 0.0625f) foliageScore += 1f;       // 0.25^2
+                else if (sqrDis < 0.1225f) foliageScore += 0.9f; // 0.35^2
+                else if (sqrDis < 0.25f) foliageScore += 0.8f;   // 0.50^2
+                else if (sqrDis < 0.36f) foliageScore += 0.7f;   // 0.60^2
+                else if (sqrDis < 0.49f) foliageScore += 0.5f;   // 0.70^2
+                else if (sqrDis < 1f) foliageScore += 0.3f;      // 1.00^2
+                else if (sqrDis < 4f) foliageScore += 0.2f;      // 2.00^2
+                else foliageScore += 0.1f;
 
-                var foliageObject = casted.transform.parent != null ? casted.transform.parent.gameObject : casted.gameObject;
+                if (foliageLength == 0) continue;
+                if (singleSample)
+                {
+                    if (hasBest && sqrDis >= bestSqrDis) continue;
+                }
+                else if (validCount >= foliageLength)
+                {
+                    continue;
+                }
+
+                Transform parentTransform = castedTransform.parent;
+                GameObject foliageObject = parentTransform != null ? parentTransform.gameObject : casted.gameObject;
                 var fname = ResolveFoliageObjectName(foliageObject);
                 if (string.IsNullOrWhiteSpace(fname)) continue;
 
-                if (ThatsLitPlugin.FoliageSamples.Value == 1)
+                if (singleSample)
                 {
-                    if (player.Foliage.Length > 0 && (player.Foliage[0] == default || dis < player.Foliage[0].dis))
-                        player.Foliage[0] = new FoliageInfo(fname, new Vector3(bodyToFoliage.x, bodyToFoliage.z), dis);
-                    validCount = player.Foliage.Length > 0 ? 1 : 0;
+                    bestSqrDis = sqrDis;
+                    hasBest = true;
+                    foliageArr[0] = new FoliageInfo(fname, new Vector2(bodyToFoliage.x, bodyToFoliage.z), 0f);
+                    validCount = 1;
                     continue;
                 }
-                if (validCount < player.Foliage.Length)
-                {
-                    player.Foliage[validCount] = new FoliageInfo(fname, new Vector3(bodyToFoliage.x, bodyToFoliage.z), dis);
-                    validCount++;
-                }
+
+                foliageArr[validCount] = new FoliageInfo(fname, new Vector2(bodyToFoliage.x, bodyToFoliage.z), 0f);
+                validCount++;
             }
 
             for (int j = 0; j < validCount; j++)
             {
-                var f = player.Foliage[j];
+                var f = foliageArr[j];
                 f.dis = f.dir.magnitude; // Use horizontal distance to replace casted 3D distance
-                player.Foliage[j] = f;
+                foliageArr[j] = f;
             }
-            player.IsFoliageSorted = false;
-            if (player.Foliage.Length <= 1 || validCount <= 1)
-            {
-                player.IsFoliageSorted = true;
-            }
+            player.IsFoliageSorted = foliageLength <= 1 || validCount <= 1;
 
             switch (castedCount)
             {
                 case 1:
-                    player.FoliageScore /= 3.3f;
+                    foliageScore /= 3.3f;
                     break;
                 case 2:
-                    player.FoliageScore /= 2.8f;
+                    foliageScore /= 2.8f;
                     break;
                 case 3:
-                    player.FoliageScore /= 2.3f;
+                    foliageScore /= 2.3f;
                     break;
                 case 4:
-                    player.FoliageScore /= 1.8f;
+                    foliageScore /= 1.8f;
                     break;
                 case 5:
                 case 6:
-                    player.FoliageScore /= 1.2f;
+                    foliageScore /= 1.2f;
                     break;
                 case 11:
                 case 12:
                 case 13:
-                    player.FoliageScore /= 1.15f;
+                    foliageScore /= 1.15f;
                     break;
                 case 14:
                 case 15:
                 case 16:
-                    player.FoliageScore /= 1.25f;
+                    foliageScore /= 1.25f;
                     break;
             }
 
+            player.FoliageScore = foliageScore;
             player.FoliageCount = validCount;
         }
 
@@ -793,12 +857,100 @@ namespace ThatsLit
             null,
             Array.Empty<int>());
 
+        private const int NeighborLeft = 0;
+        private const int NeighborRight = 1;
+        private const int NeighborTop = 2;
+        private const int NeighborBottom = 3;
+        private const int NeighborTopRight = 4;
+        private const int NeighborTopLeft = 5;
+        private const int NeighborBottomRight = 6;
+        private const int NeighborBottomLeft = 7;
+
+        readonly Terrain[] _neighborCache = new Terrain[8];
+        readonly float[] _cellProne = new float[25];
+        readonly float[] _cellRegular = new float[25];
         readonly Dictionary<Terrain, GPUInstancerTerrainProxy> terrainProxies = new Dictionary<Terrain, GPUInstancerTerrainProxy>();
         readonly Dictionary<Terrain, GPUInstancerDetailManager> terrainDetailManagers = new Dictionary<Terrain, GPUInstancerDetailManager>();
         readonly Dictionary<Terrain, SpatialPartitionClass> terrainSpatialPartitions = new Dictionary<Terrain, SpatialPartitionClass>();
         Collider lastTerrainCollider;
         Terrain lastColliderTerrain;
         readonly Dictionary<GPUInstancerDetailManager, DetailPrototypeCacheEntry> detailPrototypeCache = new Dictionary<GPUInstancerDetailManager, DetailPrototypeCacheEntry>();
+
+        private void PopulateNeighborCache(Terrain terrain)
+        {
+            Terrain left = terrain.leftNeighbor;
+            Terrain right = terrain.rightNeighbor;
+            Terrain top = terrain.topNeighbor;
+            Terrain bottom = terrain.bottomNeighbor;
+
+            _neighborCache[NeighborLeft] = left;
+            _neighborCache[NeighborRight] = right;
+            _neighborCache[NeighborTop] = top;
+            _neighborCache[NeighborBottom] = bottom;
+
+            Terrain topRight = top != null ? top.rightNeighbor : null;
+            if (topRight == null && right != null)
+                topRight = right.topNeighbor;
+            _neighborCache[NeighborTopRight] = topRight;
+
+            Terrain topLeft = top != null ? top.leftNeighbor : null;
+            if (topLeft == null && left != null)
+                topLeft = left.topNeighbor;
+            _neighborCache[NeighborTopLeft] = topLeft;
+
+            Terrain bottomRight = bottom != null ? bottom.rightNeighbor : null;
+            if (bottomRight == null && right != null)
+                bottomRight = right.bottomNeighbor;
+            _neighborCache[NeighborBottomRight] = bottomRight;
+
+            Terrain bottomLeft = bottom != null ? bottom.leftNeighbor : null;
+            if (bottomLeft == null && left != null)
+                bottomLeft = left.bottomNeighbor;
+            _neighborCache[NeighborBottomLeft] = bottomLeft;
+        }
+
+        private void PopulateDetailScoreBuckets(PlayerTerrainDetailsProfile player)
+        {
+            var scoreCache = player.detailScoreCache;
+            if (scoreCache == null || scoreCache.Length < 20)
+                return;
+
+            if (player.RecentDetailCount5x5 == 0)
+            {
+                var zero = new TerrainDetailScore(true, 0f, 0f);
+                scoreCache[0] = zero;
+                for (int b = 0; b < ActiveTerrainBucketCount; b++)
+                    scoreCache[ActiveTerrainBuckets[b]] = zero;
+                return;
+            }
+
+            scoreCache[0] = new TerrainDetailScore(true, _cellProne[12], _cellRegular[12]);
+
+            for (int b = 0; b < ActiveTerrainBucketCount; b++)
+            {
+                int dir = ActiveTerrainBuckets[b];
+                if (dir == 15)
+                {
+                    // Bucket 15 shares bucket 5's cells (center 3x3) with 4/9 scaling; bucket 5 precedes 15 in ActiveTerrainBuckets.
+                    var center3x3 = scoreCache[5];
+                    const float scale15 = 4f / 9f;
+                    scoreCache[15] = new TerrainDetailScore(true, center3x3.prone * scale15, center3x3.regular * scale15);
+                    continue;
+                }
+
+                int[] cells = bucketCells[dir];
+                float scaling = bucketScaling[dir];
+                float prone = 0f;
+                float regular = 0f;
+                for (int c = 0; c < cells.Length; c++)
+                {
+                    int pos = cells[c];
+                    prone += _cellProne[pos];
+                    regular += _cellRegular[pos];
+                }
+                scoreCache[dir] = new TerrainDetailScore(true, prone * scaling, regular * scaling);
+            }
+        }
 
         DetailPrototypeCacheEntry GetDetailPrototypes(GPUInstancerDetailManager manager)
         {
@@ -1144,90 +1296,212 @@ namespace ThatsLit
             }
 
             var prototypes = GetDetailPrototypes(manager);
+            var details5x5 = player.Details5x5;
+            int stride = player.DetailTypeStride;
+            int cellCount = spData.cellRowAndCollumnCountPerTerrain;
             int cachedCellX = -1, cachedCellY = -1;
             CellClass cachedCell = null;
+            int recent3x3 = 0;
+            int recent5x5 = 0;
+            bool neighborsPopulated = false;
 
-            for (int d = 0; d < manager.prototypeList.Count; d++)
+            Array.Clear(_cellProne, 0, _cellProne.Length);
+            Array.Clear(_cellRegular, 0, _cellRegular.Length);
+
+            try
             {
-                GPUInstancerDetailPrototype gPUInstancerDetailPrototype = manager.prototypeList[d] as GPUInstancerDetailPrototype;
-                if (gPUInstancerDetailPrototype == null) continue;
-                var resolution = gPUInstancerDetailPrototype.detailResolution;
-                if (resolution <= 0) continue;
-                // Object.name allocates a new managed string per call: fetch it once per prototype instead of once per cell.
-                string prototypeName = prototypes.names[d];
-                DetailKind prototypeKind = prototypes.kinds[d];
-                Vector2Int resolutionPos = new Vector2Int(
-                    Mathf.Clamp((int)(currentLocationOnTerrainmap.x * resolution), 0, resolution - 1),
-                    Mathf.Clamp((int)(currentLocationOnTerrainmap.y * resolution), 0, resolution - 1));
-                // EFT.UI.ConsoleScreen.Log($"JOB: Calculating score for detail#{d} at detail pos ({resolutionPos.x},{resolutionPos.y})" );
-                for (int x = 0; x < 5; x++)
+                var protoList = manager.prototypeList;
+                int protoCount = protoList.Count;
+                for (int d = 0; d < protoCount; d++)
+                {
+                    GPUInstancerDetailPrototype gPUInstancerDetailPrototype = protoList[d] as GPUInstancerDetailPrototype;
+                    if (gPUInstancerDetailPrototype == null) continue;
+                    int resolution = gPUInstancerDetailPrototype.detailResolution;
+                    if (resolution <= 0) continue;
+                    // Object.name allocates a new managed string per call: fetch it once per prototype instead of once per cell.
+                    string prototypeName = prototypes.names[d];
+                    DetailKind prototypeKind = prototypes.kinds[d];
+                    int centerX = Mathf.Clamp((int)(currentLocationOnTerrainmap.x * resolution), 0, resolution - 1);
+                    int centerY = Mathf.Clamp((int)(currentLocationOnTerrainmap.y * resolution), 0, resolution - 1);
+                    int minX = centerX - 2;
+                    int maxX = minX + 4;
+                    int minY = centerY - 2;
+                    int maxY = minY + 4;
+
+                    bool inBounds = minX >= 0 && maxX < resolution && minY >= 0 && maxY < resolution;
+
+                    // Fast path: entire 5x5 window lies within a single GPUI spatial cell (y-outer / x-inner for row-major locality).
+                    if (inBounds && cellCount > 0)
+                    {
+                        int resolutionPerCell = resolution / cellCount;
+                        if (resolutionPerCell > 0)
+                        {
+                            int minCellX = Mathf.Min(minX / resolutionPerCell, cellCount - 1);
+                            int maxCellX = Mathf.Min(maxX / resolutionPerCell, cellCount - 1);
+                            int minCellY = Mathf.Min(minY / resolutionPerCell, cellCount - 1);
+                            int maxCellY = Mathf.Min(maxY / resolutionPerCell, cellCount - 1);
+
+                            if (minCellX == maxCellX && minCellY == maxCellY)
+                            {
+                                CellClass cell;
+                                if (minCellX == cachedCellX && minCellY == cachedCellY)
+                                {
+                                    cell = cachedCell;
+                                }
+                                else
+                                {
+                                    cachedCellX = minCellX;
+                                    cachedCellY = minCellY;
+                                    cachedCell = spData.GetCell(BaseCellClass.CalculateHash(minCellX, 0, minCellY), out BaseCellClass abstractCell)
+                                        ? abstractCell as CellClass
+                                        : null;
+                                    cell = cachedCell;
+                                }
+
+                                var detailMapData = cell?.detailMapData;
+                                int[] layerData = (detailMapData != null && (uint)d < (uint)detailMapData.Count)
+                                    ? detailMapData[d]
+                                    : null;
+
+                                if (layerData == null)
+                                {
+                                    var zeroInfo = new CastedDetailInfo
+                                    {
+                                        casted = true,
+                                        name = prototypeName,
+                                        kind = prototypeKind,
+                                        count = 0,
+                                    };
+                                    for (int cellIdx = 0; cellIdx < 25; cellIdx++)
+                                        details5x5[cellIdx * stride + d] = zeroInfo;
+                                    continue;
+                                }
+
+                                int baseInCellX = minX - minCellX * resolutionPerCell;
+                                int baseInCellY = minY - minCellY * resolutionPerCell;
+                                if (baseInCellX >= 0 && baseInCellX + 4 < resolutionPerCell
+                                    && baseInCellY >= 0 && baseInCellY + 4 < resolutionPerCell
+                                    && (long)(baseInCellY + 4) * resolutionPerCell + (baseInCellX + 4) < layerData.Length)
+                                {
+                                    for (int y = 0; y < 5; y++)
+                                    {
+                                        int rowOffset = (baseInCellY + y) * resolutionPerCell + baseInCellX;
+                                        int cellRow = y * 5;
+                                        bool yIn3x3 = y >= 1 && y <= 3;
+                                        for (int x = 0; x < 5; x++)
+                                        {
+                                            int count = layerData[rowOffset + x];
+                                            int cellIdx = cellRow + x;
+                                            details5x5[cellIdx * stride + d] = new CastedDetailInfo
+                                            {
+                                                casted = true,
+                                                name = prototypeName,
+                                                kind = prototypeKind,
+                                                count = count,
+                                            };
+
+                                            if (count > 0)
+                                            {
+                                                Utility.CalculateDetailScore(prototypeKind, count, out float s1, out float s2);
+                                                Utility.LogUnknownDetail(prototypeKind, prototypeName, count);
+                                                _cellProne[cellIdx] += s1;
+                                                _cellRegular[cellIdx] += s2;
+                                                if (yIn3x3 && x >= 1 && x <= 3) recent3x3 += count;
+                                                recent5x5 += count;
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!inBounds && !neighborsPopulated)
+                    {
+                        PopulateNeighborCache(terrain);
+                        neighborsPopulated = true;
+                    }
+
+                    // General path (crosses GPUI cell boundary or terrain edge); y-outer / x-inner for cache locality.
                     for (int y = 0; y < 5; y++)
                     {
-                        var posX = resolutionPos.x - 2 + x;
-                        var posY = resolutionPos.y - 2 + y;
-                        int count = 0;
+                        int posY = minY + y;
+                        int cellRow = y * 5;
+                        bool yIn3x3 = y >= 1 && y <= 3;
+                        for (int x = 0; x < 5; x++)
+                        {
+                            int posX = minX + x;
+                            int count = 0;
 
-                        if (posX >= 0 && posX < resolution && posY >= 0 && posY < resolution)
-                        {
-                            count = SampleDetailFromPartition(spData, resolution, d, posX, posY, ref cachedCellX, ref cachedCellY, ref cachedCell);
-                        }
-                        else if (posX < 0 && posY >= 0 && posY < resolution)
-                        {
-                            count = SampleNeighborDetail(terrain.leftNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
-                        else if (posX >= resolution && posY >= 0 && posY < resolution)
-                        {
-                            count = SampleNeighborDetail(terrain.rightNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
-                        else if (posY >= resolution && posX >= 0 && posX < resolution)
-                        {
-                            count = SampleNeighborDetail(terrain.topNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
-                        else if (posY < 0 && posX >= 0 && posX < resolution)
-                        {
-                            count = SampleNeighborDetail(terrain.bottomNeighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
-                        else if (posY >= resolution && posX >= resolution)
-                        {
-                            Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.rightNeighbor : null;
-                            if (neighbor == null && terrain.rightNeighbor != null)
-                                neighbor = terrain.rightNeighbor.topNeighbor;
-                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
-                        else if (posY >= resolution && posX < 0)
-                        {
-                            Terrain neighbor = terrain.topNeighbor != null ? terrain.topNeighbor.leftNeighbor : null;
-                            if (neighbor == null && terrain.leftNeighbor != null)
-                                neighbor = terrain.leftNeighbor.topNeighbor;
-                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
-                        else if (posY < 0 && posX >= resolution)
-                        {
-                            Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.rightNeighbor : null;
-                            if (neighbor == null && terrain.rightNeighbor != null)
-                                neighbor = terrain.rightNeighbor.bottomNeighbor;
-                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
-                        else if (posY < 0 && posX < 0)
-                        {
-                            Terrain neighbor = terrain.bottomNeighbor != null ? terrain.bottomNeighbor.leftNeighbor : null;
-                            if (neighbor == null && terrain.leftNeighbor != null)
-                                neighbor = terrain.leftNeighbor.bottomNeighbor;
-                            count = SampleNeighborDetail(neighbor, prototypeName, prototypeKind, posX, posY, resolution);
-                        }
+                            if (inBounds || (posX >= 0 && posX < resolution && posY >= 0 && posY < resolution))
+                            {
+                                count = SampleDetailFromPartition(spData, resolution, d, posX, posY, ref cachedCellX, ref cachedCellY, ref cachedCell);
+                            }
+                            else if (posX < 0 && posY >= 0 && posY < resolution)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborLeft], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
+                            else if (posX >= resolution && posY >= 0 && posY < resolution)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborRight], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
+                            else if (posY >= resolution && posX >= 0 && posX < resolution)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborTop], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
+                            else if (posY < 0 && posX >= 0 && posX < resolution)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborBottom], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
+                            else if (posY >= resolution && posX >= resolution)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborTopRight], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
+                            else if (posY >= resolution && posX < 0)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborTopLeft], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
+                            else if (posY < 0 && posX >= resolution)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborBottomRight], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
+                            else if (posY < 0 && posX < 0)
+                            {
+                                count = SampleNeighborDetail(_neighborCache[NeighborBottomLeft], prototypeName, prototypeKind, posX, posY, resolution);
+                            }
 
-                        player.Details5x5[player.GetDetailInfoIndex(x, y, d, player.DetailTypeStride)] = new CastedDetailInfo()
-                        {
-                            casted = true,
-                            name = prototypeName,
-                            kind = prototypeKind,
-                            count = count,
-                        };
+                            int cellIdx = cellRow + x;
+                            details5x5[cellIdx * stride + d] = new CastedDetailInfo
+                            {
+                                casted = true,
+                                name = prototypeName,
+                                kind = prototypeKind,
+                                count = count,
+                            };
 
-                        if (x >= 1 && x <= 3 && y >= 1 && y <= 3) player.RecentDetailCount3x3 += count;
-                        player.RecentDetailCount5x5 += count;
+                            if (count > 0)
+                            {
+                                Utility.CalculateDetailScore(prototypeKind, count, out float s1, out float s2);
+                                Utility.LogUnknownDetail(prototypeKind, prototypeName, count);
+                                _cellProne[cellIdx] += s1;
+                                _cellRegular[cellIdx] += s2;
+                                if (yIn3x3 && x >= 1 && x <= 3) recent3x3 += count;
+                                recent5x5 += count;
+                            }
+                        }
                     }
+                }
             }
+            finally
+            {
+                if (neighborsPopulated)
+                    Array.Clear(_neighborCache, 0, _neighborCache.Length);
+            }
+
+            player.RecentDetailCount3x3 = recent3x3;
+            player.RecentDetailCount5x5 = recent5x5;
+            PopulateDetailScoreBuckets(player);
         }
     }
 

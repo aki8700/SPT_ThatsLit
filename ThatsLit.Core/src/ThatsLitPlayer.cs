@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Text;
 using Comfort.Common;
 using EFT;
@@ -119,14 +120,7 @@ namespace ThatsLit
 
         static bool LightsEqual(LightAndLaserState a, LightAndLaserState b)
         {
-            return a.VisibleLight == b.VisibleLight
-                && a.VisibleLaser == b.VisibleLaser
-                && a.IRLight == b.IRLight
-                && a.IRLaser == b.IRLaser
-                && a.VisibleLightSub == b.VisibleLightSub
-                && a.VisibleLaserSub == b.VisibleLaserSub
-                && a.IRLightSub == b.IRLightSub
-                && a.IRLaserSub == b.IRLaserSub
+            return a.storage == b.storage
                 && DeviceModeEqual(a.deviceStateCache, b.deviceStateCache)
                 && DeviceModeEqual(a.deviceStateCacheSub, b.deviceStateCacheSub);
         }
@@ -153,6 +147,11 @@ namespace ThatsLit
                 switch (c) {
                     case VolumetricLightRenderer volumetricLightRenderer:
                         if (ThatsLitPlugin.VolumetricLightRenderer.Value) volumetricLightRenderer.IsOptic = false;
+                        else
+                        {
+                            volumetricLightRenderer.enabled = false;
+                            MonoBehaviour.Destroy(c);
+                        }
                         break;
                     case AreaLightManager areaLightManager:
                         MonoBehaviour.Destroy(c);
@@ -169,6 +168,9 @@ namespace ThatsLit
 
                 prefab.cullingMask = LayersMaskController.PlayerMask;
                 prefab.fieldOfView = 44;
+                prefab.useOcclusionCulling = false;
+                prefab.allowMSAA = false;
+                prefab.allowDynamicResolution = false;
 
 
                 canLoadTime = Time.realtimeSinceStartup;
@@ -214,7 +216,8 @@ namespace ThatsLit
                 // rt = new RenderTexture(RESOLUTION, RESOLUTION, 0, RenderTextureFormat.ARGB32);
                 rt = new CustomRenderTexture(RESOLUTION, RESOLUTION, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
                 rt.depth = 0;
-                rt.doubleBuffered = true;
+                rt.doubleBuffered = false;
+                rt.updateMode = CustomRenderTextureUpdateMode.OnDemand;
                 rt.useMipMap = false;
                 rt.filterMode = FilterMode.Point;
                 rt.Create();
@@ -546,63 +549,67 @@ namespace ThatsLit
                 bool useThrottling = ThatsLitPlugin.EnabledCameraThrottling.Value;
                 bool shouldRender = false;
                 Transform playerTransform = Player.Transform?.Original;
-                Vector3 currentForward = playerTransform != null ? playerTransform.forward : Vector3.forward;
+                Vector3 currentForward = Vector3.forward;
 
                 if (ThatsLitPlugin.EnabledLighting.Value)
                 {
-                    float movedSqr = (bodyPos - _lastCamRenderPos).sqrMagnitude;
-                    bool moved = movedSqr > 0.0225f; // > 0.15m
-                    bool largeMove = movedSqr > 0.25f; // > 0.5m
-                    bool poseChanged = Player.IsInPronePose != _lastCamRenderProne
-                        || Mathf.Abs(Player.PoseLevel - _lastCamRenderPose) > 0.05f;
-                    bool turned = Vector3.Dot(currentForward, _lastCamRenderForward) < 0.96f;
-                    bool lightsChanged = !LightsEqual(LightAndLaserState, _lastCamRenderLights);
-                    bool newShot = lastShotTime > 0f && lastShotTime != _lastWakeShotTime;
-                    bool shadowChanged = Mathf.Abs(ambienceShadownRating - _lastCamRenderShadow) > 0.5f;
-
-                    bool anyWake = moved || poseChanged || turned || lightsChanged || newShot || shadowChanged;
-                    if (anyWake)
-                    {
-                        _camWakeSweepRemaining = 6;
-                        if (lightsChanged || largeMove || poseChanged)
-                        {
-                            PlayerLitScoreProfile.InvalidateAngleCache();
-                        }
-                    }
-
                     bool readbackSlotFree = !_hasUnreadRender && gquReq.done;
                     if (!useThrottling)
                     {
                         shouldRender = readbackSlotFree;
                     }
-                    else if (readbackSlotFree)
+                    else
                     {
-                        int maxHz = ThatsLitPlugin.CameraMaxRateHz.Value;
-                        int rawIdleHz = Mathf.Max(1, ThatsLitPlugin.CameraIdleRateHz.Value);
-                        int idleHz = maxHz > 0 ? Mathf.Min(rawIdleHz, maxHz) : rawIdleHz;
-                        float minInterval = maxHz > 0 ? 1f / maxHz : 0f;
+                        currentForward = playerTransform != null ? playerTransform.forward : Vector3.forward;
+                        float movedSqr = (bodyPos - _lastCamRenderPos).sqrMagnitude;
+                        bool moved = movedSqr > 0.0225f; // > 0.15m
+                        bool largeMove = movedSqr > 0.25f; // > 0.5m
+                        bool poseChanged = Player.IsInPronePose != _lastCamRenderProne
+                            || Mathf.Abs(Player.PoseLevel - _lastCamRenderPose) > 0.05f;
+                        bool turned = Vector3.Dot(currentForward, _lastCamRenderForward) < 0.96f;
+                        bool lightsChanged = !LightsEqual(LightAndLaserState, _lastCamRenderLights);
+                        bool newShot = lastShotTime > 0f && lastShotTime != _lastWakeShotTime;
+                        bool shadowChanged = Mathf.Abs(ambienceShadownRating - _lastCamRenderShadow) > 0.5f;
 
-                        float brightFactor = Mathf.InverseLerp(-0.1f, 0.35f, PlayerLitScoreProfile.frame0.ambienceScore);
-                        float interval;
-                        if (_camWarmupRemaining > 0 || _camWakeSweepRemaining > 0)
+                        bool anyWake = moved || poseChanged || turned || lightsChanged || newShot || shadowChanged;
+                        if (anyWake)
                         {
-                            // Complete the full 6-angle warmup or wake sweep at CameraMaxRateHz without bright-daylight stalls.
-                            interval = minInterval;
-                        }
-                        else if (brightFactor >= 0.99f)
-                        {
-                            interval = Mathf.Max(minInterval, 1.0f);
-                        }
-                        else
-                        {
-                            float idleInterval = 1f / idleHz;
-                            interval = Mathf.Lerp(idleInterval, Mathf.Max(idleInterval, 1.0f), brightFactor * brightFactor);
+                            _camWakeSweepRemaining = 6;
+                            if (lightsChanged || largeMove || poseChanged)
+                            {
+                                PlayerLitScoreProfile.InvalidateAngleCache();
+                            }
                         }
 
-                        cameraThrottleFrequency = interval <= 0f ? 1 : Mathf.Max(1, Mathf.RoundToInt(interval / Mathf.Max(Time.deltaTime, 0.001f)));
-                        if (Time.time >= _lastCamRenderTime + interval)
+                        if (readbackSlotFree)
                         {
-                            shouldRender = true;
+                            int maxHz = ThatsLitPlugin.CameraMaxRateHz.Value;
+                            int rawIdleHz = Mathf.Max(1, ThatsLitPlugin.CameraIdleRateHz.Value);
+                            int idleHz = maxHz > 0 ? Mathf.Min(rawIdleHz, maxHz) : rawIdleHz;
+                            float minInterval = maxHz > 0 ? 1f / maxHz : 0f;
+
+                            float brightFactor = Mathf.InverseLerp(-0.1f, 0.35f, PlayerLitScoreProfile.frame0.ambienceScore);
+                            float interval;
+                            if (_camWarmupRemaining > 0 || _camWakeSweepRemaining > 0)
+                            {
+                                // Complete the full 6-angle warmup or wake sweep at CameraMaxRateHz without bright-daylight stalls.
+                                interval = minInterval;
+                            }
+                            else if (brightFactor >= 0.99f)
+                            {
+                                interval = Mathf.Max(minInterval, 1.0f);
+                            }
+                            else
+                            {
+                                float idleInterval = 1f / idleHz;
+                                interval = Mathf.Lerp(idleInterval, Mathf.Max(idleInterval, 1.0f), brightFactor * brightFactor);
+                            }
+
+                            cameraThrottleFrequency = interval <= 0f ? 1 : Mathf.Max(1, Mathf.RoundToInt(interval / Mathf.Max(Time.deltaTime, 0.001f)));
+                            if (Time.time >= _lastCamRenderTime + interval)
+                            {
+                                shouldRender = true;
+                            }
                         }
                     }
                 }
@@ -613,7 +620,8 @@ namespace ThatsLit
                 }
 
                 PlayerLitScoreProfile.useCachedPixelsOnSkip = useThrottling && ThatsLitPlugin.EnabledLighting.Value;
-                cam.enabled = shouldRender;
+                if (cam.enabled != shouldRender)
+                    cam.enabled = shouldRender;
 
                 if (shouldRender)
                 {
@@ -628,7 +636,7 @@ namespace ThatsLit
 
                     _lastCamRenderTime = Time.time;
                     _lastCamRenderPos = bodyPos;
-                    _lastCamRenderForward = currentForward;
+                    _lastCamRenderForward = useThrottling ? currentForward : playerTransform.forward;
                     _lastCamRenderPose = Player.PoseLevel;
                     _lastCamRenderProne = Player.IsInPronePose;
                     _lastCamRenderLights = LightAndLaserState;
@@ -1045,6 +1053,12 @@ namespace ThatsLit
             {
                 return;
             }
+            bool needForSteering = ThatsLitPlugin.EnableNearestBotSteering.Value && lastNearest != null && !lastNearest.IsDead;
+            bool needForDebug = ThatsLitPlugin.DebugInfo.Value && DebugInfo != null;
+            if (!needForSteering && !needForDebug)
+            {
+                return;
+            }
             if (Player.HandsController is Player.FirearmController fc && fc != null)
             {
                 var ray = new Ray(fc.FireportPosition, fc.WeaponDirection + UnityEngine.Random.insideUnitSphere / 7.5f);
@@ -1053,6 +1067,7 @@ namespace ThatsLit
         }
 
         static readonly int IgnoreRaycastLayer = LayerMask.NameToLayer("Ignore Raycast");
+        readonly Dictionary<int, bool> _glassColliderCache = new Dictionary<int, bool>(64);
         GameObject[] glassObjects = new GameObject[10];
         int[] glassLayers = new int[10];
         float[] glassDistances = new float[10];
@@ -1073,13 +1088,21 @@ namespace ThatsLit
                 for (; distance >= 0f && depth < maxDepth; depth++)
                 {
                     if (!Physics.Raycast(ray, out var current, distance, mask)) break;
-                    BallisticCollider c = null;
-                    if (!(current.collider is TerrainCollider))
+                    bool isGlass = false;
+                    var hitCollider = current.collider;
+                    if (hitCollider != null && !(hitCollider is TerrainCollider))
                     {
-                        current.collider.TryGetComponent<BallisticCollider>(out c);
-                        if (c == null) c = current.collider?.transform?.parent?.GetComponent<BallisticCollider>();
+                        int colliderId = hitCollider.GetInstanceID();
+                        if (!_glassColliderCache.TryGetValue(colliderId, out isGlass))
+                        {
+                            hitCollider.TryGetComponent<BallisticCollider>(out var c);
+                            if (c == null) c = hitCollider.transform?.parent?.GetComponent<BallisticCollider>();
+                            isGlass = c != null && (c.TypeOfMaterial == MaterialType.Glass || c.TypeOfMaterial == MaterialType.GlassShattered);
+                            if (_glassColliderCache.Count > 2048) _glassColliderCache.Clear();
+                            _glassColliderCache[colliderId] = isGlass;
+                        }
                     }
-                    if (c == null || (c.TypeOfMaterial != MaterialType.Glass && c.TypeOfMaterial != MaterialType.GlassShattered))
+                    if (!isGlass)
                     {
                         hit = count == 0 ? current : first;
                         float totalDistance = current.distance;
@@ -1191,6 +1214,7 @@ namespace ThatsLit
         {
             _destroyed = true;
             _readbackGeneration++;
+            _glassColliderCache.Clear();
             if (!gquReq.done) gquReq.WaitForCompletion();
             // Always release the persistent pixel-count buffers (a proxy-requested profile survives DisableBrightness()).
             DisposeObserved();
@@ -1341,6 +1365,12 @@ namespace ThatsLit
                 ThatsLitAPI.InvokeMainPlayerGUI(this);
 
                 if (!ThatsLitPlugin.DebugInfo.Value || DebugInfo == null)
+                {
+                    return;
+                }
+
+                // Skip non-interactive debug GUILayout labels on input/other events while preserving Layout + Repaint pairing.
+                if (Event.current != null && Event.current.type != EventType.Layout && Event.current.type != EventType.Repaint)
                 {
                     return;
                 }

@@ -90,22 +90,30 @@ namespace ThatsLit
             if (__0 == null)
                 return true;
 
+            if (ThatsLitPlugin.EnabledMod?.Value != true || ThatsLitPlugin.EnabledLighting?.Value != true)
+                return true;
+
             var getter = Volatile.Read(ref enemyInfoOf);
             if (getter == null)
+                return true;
+
+            var info = getter(__0);
+            if (info == null || info.Person == null || info.Person.IsAI)
                 return true;
 
             bool delaysDarkness = ThatsLitPlugin.DarknessImpactScaleOffset != null
                 && ThatsLitPlugin.FinalImpactScaleDelaying != null
                 && ThatsLitPlugin.DarknessImpactScale > 0f
                 && ThatsLitPlugin.FinalImpactScaleDelaying.Value > 0f;
-            bool speedsBrightness = ThatsLitPlugin.BrightnessImpactScaleOffset != null
+            bool speedsBrightness = !delaysDarkness
+                && ThatsLitPlugin.BrightnessImpactScaleOffset != null
                 && ThatsLitPlugin.FinalImpactScaleFastening != null
                 && ThatsLitPlugin.BrightnessImpactScale > 0f
                 && ThatsLitPlugin.FinalImpactScaleFastening.Value > 0f;
             if (!delaysDarkness && !speedsBrightness)
                 return true;
 
-            return !SeenCoefPatch.AppliesBrightness(getter(__0));
+            return !SeenCoefPatch.AppliesBrightness(info);
         }
     }
 }

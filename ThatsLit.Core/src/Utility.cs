@@ -159,13 +159,15 @@ namespace ThatsLit
             {
                 case DetailKind.Ke2eb60:
                 {
-                    prone = 0.05f * Mathf.Pow(Mathf.Clamp01(num / 20f), 2) * Mathf.Min(num, 50); // Needs cluster
+                    float cluster = Mathf.Clamp01(num / 20f);
+                    prone = 0.05f * (cluster * cluster) * Mathf.Min(num, 50); // Needs cluster
                     crouch = 0.003f * Mathf.Min(num, 10);
                     break;
                 }
                 case DetailKind.Kdf6e82:
                 {
-                    prone = 0.05f * Mathf.Pow(Mathf.Clamp01(num / 20f), 2) * Mathf.Min(num, 50); // Needs cluster
+                    float cluster = Mathf.Clamp01(num / 20f);
+                    prone = 0.05f * (cluster * cluster) * Mathf.Min(num, 50); // Needs cluster
                     crouch = 0.0035f * Mathf.Min(num, 5);
                     break;
                 }
@@ -256,52 +258,36 @@ namespace ThatsLit
             }
         }
 
-        static ThatsLitCompat.DeviceMode CheckDevicesOnItem(Item item)
-        {
-            ThatsLitCompat.DeviceMode result = default;
-            if (item == null)
-                return result;
-
-            // Zero-iterator equivalent of `foreach (var it in item.GetAllItems())` (EFT.InventoryLogic.ItemExtensions):
-            // self first, then for each IContainer of ContainerCollection.Containers (in order) each contained item, recursively.
-            CollectDevices(item, ref result, 0);
-            return result;
-        }
-
         /// <summary>
         /// Body of the former GetAllItems() loop, for a single item. ExtraDevices take precedence over the item's LightComponent;
         /// children are visited regardless (GetAllItems flattens the tree).
         /// </summary>
-        static void AccumulateDevice(Item it, ref ThatsLitCompat.DeviceMode result)
+        static void AccumulateDevice(Item it, ThatsLitCompat.CompatSnapshot snap, ref ThatsLitCompat.DeviceMode result)
         {
-            if (string.IsNullOrWhiteSpace(it?.StringTemplateId)) return;
+            string templateId = it?.StringTemplateId;
+            if (string.IsNullOrWhiteSpace(templateId)) return;
 
-            bool found = ThatsLitCompat.TryResolveDevice(it.StringTemplateId, out var compat, out bool isExtra);
-            if (found && isExtra)
+            if (snap.TryResolveExtraDevice(templateId, out var extraTemplate))
             {
-                var extraTemplate = compat.TemplateInstance;
-                if (extraTemplate != null)
+                if (it is EFT.InventoryLogic.SightMod sightMod)
                 {
-                    if (it is EFT.InventoryLogic.SightMod sightMod)
-                    {
-                        result = ThatsLitCompat.DeviceMode.MergeMax(result, extraTemplate.SafeGetMode(sightMod.Sight?.SelectedScopeMode ?? 0));
-                    }
-                    else
-                    {
-                        result = ThatsLitCompat.DeviceMode.MergeMax(result, extraTemplate.SafeGetMode(0));
-                    }
+                    result = ThatsLitCompat.DeviceMode.MergeMax(result, extraTemplate.SafeGetMode(sightMod.Sight?.SelectedScopeMode ?? 0));
+                }
+                else
+                {
+                    result = ThatsLitCompat.DeviceMode.MergeMax(result, extraTemplate.SafeGetMode(0));
                 }
                 return;
             }
 
             LightComponent light = it.GetItemComponent<LightComponent>();
             if (light == null || !light.IsActive) return;
-            if (!found)
+            if (!snap.TryResolveRegularDevice(templateId, out var regularTemplate))
             {
                 ThatsLitCompat.ReportUnlisted(it, "light or laser, not counted as switched on");
                 return;
             }
-            var mode = GetDeviceMode(it.StringTemplateId, it.Template?._name, compat, light.SelectedMode);
+            var mode = GetDeviceMode(templateId, it.Template?._name, regularTemplate, light.SelectedMode);
             result = ThatsLitCompat.DeviceMode.MergeMax(result, mode);
         }
 
@@ -340,10 +326,12 @@ namespace ThatsLit
 
         const int MaxContainerDepth = 32;
 
-        static void CollectDevices(Item it, ref ThatsLitCompat.DeviceMode result, int depth = 0)
+        // Zero-iterator equivalent of `foreach (var it in item.GetAllItems())` (EFT.InventoryLogic.ItemExtensions):
+        // self first, then for each IContainer of ContainerCollection.Containers (in order) each contained item, recursively.
+        static void CollectDevices(Item it, ThatsLitCompat.CompatSnapshot snap, ref ThatsLitCompat.DeviceMode result, int depth = 0)
         {
             if (it == null || depth > MaxContainerDepth) return;
-            AccumulateDevice(it, ref result);
+            AccumulateDevice(it, snap, ref result);
             if (!(it is ContainerCollection collection)) return;
 
             int nextDepth = depth + 1;
@@ -352,23 +340,23 @@ namespace ThatsLit
                 case ContainerLayout.Compound:
                 {
                     var compound = (CompoundItem)collection;
-                    CollectDevicesInSlots(compound.Slots, ref result, nextDepth);
-                    CollectDevicesInGrids(compound.Grids, ref result, nextDepth);
+                    CollectDevicesInSlots(compound.Slots, snap, ref result, nextDepth);
+                    CollectDevicesInGrids(compound.Grids, snap, ref result, nextDepth);
                     break;
                 }
                 case ContainerLayout.Weapon:
                 {
                     var weapon = (Weapon)collection;
-                    CollectDevicesInSlots(weapon.Slots, ref result, nextDepth);
-                    CollectDevicesInGrids(weapon.Grids, ref result, nextDepth);
-                    CollectDevicesInSlots(weapon.Chambers, ref result, nextDepth);
+                    CollectDevicesInSlots(weapon.Slots, snap, ref result, nextDepth);
+                    CollectDevicesInGrids(weapon.Grids, snap, ref result, nextDepth);
+                    CollectDevicesInSlots(weapon.Chambers, snap, ref result, nextDepth);
                     break;
                 }
                 case ContainerLayout.Magazine:
-                    CollectDevicesInStackSlot(((Magazine)collection).Cartridges, ref result, nextDepth);
+                    CollectDevicesInStackSlot(((Magazine)collection).Cartridges, snap, ref result, nextDepth);
                     break;
                 case ContainerLayout.AmmoBox:
-                    CollectDevicesInStackSlot(((AmmoBox)collection).Cartridges, ref result, nextDepth);
+                    CollectDevicesInStackSlot(((AmmoBox)collection).Cartridges, snap, ref result, nextDepth);
                     break;
                 default:
                     var containers = collection.Containers;
@@ -379,24 +367,24 @@ namespace ThatsLit
                             var items = container?.Items;
                             if (items == null) continue;
                             foreach (Item child in items)
-                                CollectDevices(child, ref result, nextDepth);
+                                CollectDevices(child, snap, ref result, nextDepth);
                         }
                     }
                     break;
             }
         }
 
-        static void CollectDevicesInSlots(EFT.InventoryLogic.Slot[] slots, ref ThatsLitCompat.DeviceMode result, int depth)
+        static void CollectDevicesInSlots(EFT.InventoryLogic.Slot[] slots, ThatsLitCompat.CompatSnapshot snap, ref ThatsLitCompat.DeviceMode result, int depth)
         {
             if (slots == null || depth > MaxContainerDepth) return;
             for (int i = 0; i < slots.Length; i++)
             {
                 Item contained = slots[i]?.ContainedItem; // Slot.Items yields ContainedItem only when non-null
-                if (contained != null) CollectDevices(contained, ref result, depth);
+                if (contained != null) CollectDevices(contained, snap, ref result, depth);
             }
         }
 
-        static void CollectDevicesInGrids(EFT.InventoryLogic.Grid[] grids, ref ThatsLitCompat.DeviceMode result, int depth)
+        static void CollectDevicesInGrids(EFT.InventoryLogic.Grid[] grids, ThatsLitCompat.CompatSnapshot snap, ref ThatsLitCompat.DeviceMode result, int depth)
         {
             if (grids == null || depth > MaxContainerDepth) return;
             for (int i = 0; i < grids.Length; i++)
@@ -405,11 +393,11 @@ namespace ThatsLit
                 if (collection == null) continue;
                 // Grid.Items == ItemCollection.Keys; struct enumerator, same order
                 foreach (Item child in collection.Keys)
-                    CollectDevices(child, ref result, depth);
+                    CollectDevices(child, snap, ref result, depth);
             }
         }
 
-        static void CollectDevicesInStackSlot(EFT.InventoryLogic.StackSlot stackSlot, ref ThatsLitCompat.DeviceMode result, int depth)
+        static void CollectDevicesInStackSlot(EFT.InventoryLogic.StackSlot stackSlot, ThatsLitCompat.CompatSnapshot snap, ref ThatsLitCompat.DeviceMode result, int depth)
         {
             if (depth > MaxContainerDepth) return;
             var items = stackSlot?.Items;
@@ -417,12 +405,12 @@ namespace ThatsLit
             if (items is List<Item> list)
             {
                 for (int i = 0; i < list.Count; i++)
-                    CollectDevices(list[i], ref result, depth);
+                    CollectDevices(list[i], snap, ref result, depth);
             }
             else
             {
                 foreach (Item child in items)
-                    CollectDevices(child, ref result, depth);
+                    CollectDevices(child, snap, ref result, depth);
             }
         }
 
@@ -431,43 +419,43 @@ namespace ThatsLit
             if (player == null)
                 return (default, default);
 
+            var snap = ThatsLitCompat.CaptureSnapshot();
             var activeSlot = player.ActiveSlot;
             Weapon activeWeapon = activeSlot?.ContainedItem as Weapon;
-            ThatsLitCompat.DeviceMode mode = CheckDevicesOnItem(activeWeapon);
+            ThatsLitCompat.DeviceMode mode = default;
+            CollectDevices(activeWeapon, snap, ref mode, 0);
             ThatsLitCompat.DeviceMode modeSub = default;
 
             InventoryEquipment equipment = player.Inventory?.Equipment;
             if (equipment == null)
                 return (mode, modeSub);
 
-            mode = ThatsLitCompat.DeviceMode.MergeMax(mode, CheckDevicesOnItem(equipment.GetSlot(EquipmentSlot.Headwear)?.ContainedItem));
+            CollectDevices(equipment.GetSlot(EquipmentSlot.Headwear)?.ContainedItem, snap, ref mode, 0);
 
             // If not ActiveWeapon (which is already checked on top)
             var firstPrimarySlot = equipment.GetSlot(EquipmentSlot.FirstPrimaryWeapon);
             if (activeSlot != firstPrimarySlot)
             {
-                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(firstPrimarySlot?.ContainedItem));
+                CollectDevices(firstPrimarySlot?.ContainedItem, snap, ref modeSub, 0);
             }
 
             var secondPrimarySlot = equipment.GetSlot(EquipmentSlot.SecondPrimaryWeapon);
             if (activeSlot != secondPrimarySlot)
             {
-                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(secondPrimarySlot?.ContainedItem));
+                CollectDevices(secondPrimarySlot?.ContainedItem, snap, ref modeSub, 0);
             }
 
             var holsterSlot = equipment.GetSlot(EquipmentSlot.Holster);
             if (activeSlot != holsterSlot)
             {
-                modeSub = ThatsLitCompat.DeviceMode.MergeMax(modeSub, CheckDevicesOnItem(holsterSlot?.ContainedItem));
+                CollectDevices(holsterSlot?.ContainedItem, snap, ref modeSub, 0);
             }
 
             return (mode, modeSub);
         }
-        static ThatsLitCompat.DeviceMode GetDeviceMode(string itemTemplateId, string itemName, ThatsLitCompat.Device compat, int selectedMode)
+        static ThatsLitCompat.DeviceMode GetDeviceMode(string itemTemplateId, string itemName, ThatsLitCompat.DeviceTemplate template, int selectedMode)
         {
-            if (compat == null) return default;
-
-            var modes = compat.TemplateInstance?.modes;
+            var modes = template?.modes;
             if (modes == null || selectedMode < 0 || modes.Length <= selectedMode)
             {
                 if (ThatsLitPlayer.IsDebugSampleFrame)

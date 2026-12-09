@@ -15,27 +15,27 @@ namespace ThatsLit
 
         public void MaybeResume()
         {
-            if (ThatsLitPlugin.EnableBenchmark?.Value == true && ThatsLitPlugin.DebugInfo?.Value == true)
+            if (!ThatsLitPlugin.IsBenchmarkActive) return;
+
+            if (sw == null) sw = new Stopwatch();
+            if (sw.IsRunning)
             {
-                if (sw == null) sw = new Stopwatch();
-                if (sw.IsRunning)
+                if (!hasWarnedRunning)
                 {
-                    if (!hasWarnedRunning)
-                    {
-                        hasWarnedRunning = true;
-                        string message = $"[That's Lit] Benchmark stopwatch is not stopped! ({id})";
-                        Utility.SafeWarningNotification(message);
-                        Logger.LogWarning(message);
-                    }
-                    sw.Reset();
+                    hasWarnedRunning = true;
+                    string message = $"[That's Lit] Benchmark stopwatch is not stopped! ({id})";
+                    Utility.SafeWarningNotification(message);
+                    Logger.LogWarning(message);
                 }
-                sw.Start();
+                sw.Reset();
             }
-            else
-            {
-                sw = null;
-                hasWarnedRunning = false;
-            }
+            sw.Start();
+        }
+
+        internal void Release()
+        {
+            sw = null;
+            hasWarnedRunning = false;
         }
 
         public void Stop()

@@ -103,7 +103,6 @@ namespace ThatsLit
 
         // Persistent pixel counting buffers, allocated lazily once and reused every readback
         // (previously 3 TempJob NativeArrays were allocated + disposed per counted frame).
-        internal NativeArray<float> persistentThresholds;
         internal NativeArray<int> persistentCounted;
         internal NativeArray<float> persistentLum;
         /// <summary>
@@ -138,25 +137,15 @@ namespace ThatsLit
             cachedReadAngleIndex = 0;
             useCachedPixelsOnSkip = false;
         }
-        static int[] zeroCounted;
-        static float[] zeroLum;
-
-        internal static int CountedLength => 8 * Unity.Jobs.LowLevel.Unsafe.JobsUtility.MaxJobThreadCount;
-        internal static int LumLength => 2 * Unity.Jobs.LowLevel.Unsafe.JobsUtility.MaxJobThreadCount;
-
         /// <summary>
-        /// Complete any in-flight count, (lazily) allocate the persistent buffers and zero-clear counted/lum.
+        /// Complete any in-flight count and (lazily) allocate the persistent buffers.
+        /// CountPixelsJob.Execute() overwrites all slots once at completion, so no per-frame zero-clear copy is needed.
         /// </summary>
         internal void PrepareBuffers()
         {
             CountingJobHandle.Complete();
-            if (!persistentThresholds.IsCreated) persistentThresholds = new NativeArray<float>(6, Allocator.Persistent, NativeArrayOptions.ClearMemory);
-            if (!persistentCounted.IsCreated) persistentCounted = new NativeArray<int>(CountedLength, Allocator.Persistent, NativeArrayOptions.ClearMemory);
-            if (!persistentLum.IsCreated) persistentLum = new NativeArray<float>(LumLength, Allocator.Persistent, NativeArrayOptions.ClearMemory);
-            if (zeroCounted == null || zeroCounted.Length != persistentCounted.Length) zeroCounted = new int[persistentCounted.Length];
-            if (zeroLum == null || zeroLum.Length != persistentLum.Length) zeroLum = new float[persistentLum.Length];
-            NativeArray<int>.Copy(zeroCounted, persistentCounted); // memcpy of zeros, no managed allocation
-            NativeArray<float>.Copy(zeroLum, persistentLum);
+            if (!persistentCounted.IsCreated) persistentCounted = new NativeArray<int>(8, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            if (!persistentLum.IsCreated) persistentLum = new NativeArray<float>(2, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
         }
 
         /// <summary>
@@ -168,16 +157,13 @@ namespace ThatsLit
             hasPendingCount = false;
             hasAnyPixelSample = false;
             ClearCachedAngleSamples();
-            if (persistentThresholds.IsCreated) persistentThresholds.Dispose();
             if (persistentCounted.IsCreated) persistentCounted.Dispose();
             if (persistentLum.IsCreated) persistentLum.Dispose();
-            persistentThresholds = default;
             persistentCounted = default;
             persistentLum = default;
             // The job struct holds copies of the (now freed) persistent arrays: drop them so nothing reads freed memory.
             var job = PixelCountingJob;
             job.tex = default; // Borrowed from ThatsLitPlayer; only that owner disposes it.
-            job.thresholds = default;
             job.counted = default;
             job.lum = default;
             PixelCountingJob = job;
@@ -192,51 +178,57 @@ namespace ThatsLit
             DisposeBuffers();
         }
 
-        public struct CountPixelsJob : IJobParallelFor
+        public struct CountPixelsJob : IJob
         {
-            [Unity.Collections.LowLevel.Unsafe.NativeSetThreadIndex]
-            public int threadIndex;
-            [ReadOnly]
-            public NativeArray<Color32> tex;
-            [WriteOnly]
-            [Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction]
-            public NativeArray<int> counted; // pxS, pxH, pxHM, pxM, pxML, pxL, pxD, valid
-            [WriteOnly]
-            [Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction]
-            public NativeArray<float> lum; // lum, lumNonDark
-            [ReadOnly]
-            public NativeArray<float> thresholds; // thresholdShine, thresholdHigh, thresholdHighMid, thresholdMid, thresholdMidLow, thresholdLow
+            [ReadOnly] public NativeArray<Color32> tex;
+            [WriteOnly] public NativeArray<int> counted; // pxS, pxH, pxHM, pxM, pxML, pxL, pxD, valid
+            [WriteOnly] public NativeArray<float> lum; // lum, lumNonDark
+            public float thS, thH, thHM, thM, thML, thL;
 
-            public void Execute(int index)
+            public void Execute()
             {
-                Color32 c = tex[index];
-                // Exact byte equivalent of (c == Color.white || c.a <= 0.5f) without the Color32 -> Color conversion:
-                // Color == is approximate (sqr diff < 1e-10) but 8-bit channels differ by >= 1/255, so only RGBA 255 matches.
-                if (c.a <= 127 || (c.r & c.g & c.b & c.a) == 255)
-                    return;
-
                 const float Inv765 = 1f / 765f;
-                var pxLum = (c.r + c.g + c.b) * Inv765;
-
-                int threadIndexOffset = threadIndex * 8;
-                int lumIndexOffset = threadIndex * 2;
-                lum[lumIndexOffset + 0] += pxLum;
-                if (pxLum < thresholds[5])
+                int pxS = 0, pxH = 0, pxHM = 0, pxM = 0, pxML = 0, pxL = 0, pxD = 0, valid = 0;
+                float totalLum = 0f, totalLumNonDark = 0f;
+                int len = tex.Length;
+                for (int i = 0; i < len; i++)
                 {
-                    counted[threadIndexOffset + 6] += 1;
-                }
-                else
-                {
-                    lum[lumIndexOffset + 1] += pxLum;
-                    if (pxLum >= thresholds[0]) counted[threadIndexOffset + 0] += 1;
-                    else if (pxLum >= thresholds[1]) counted[threadIndexOffset + 1] += 1;
-                    else if (pxLum >= thresholds[2]) counted[threadIndexOffset + 2] += 1;
-                    else if (pxLum >= thresholds[3]) counted[threadIndexOffset + 3] += 1;
-                    else if (pxLum >= thresholds[4]) counted[threadIndexOffset + 4] += 1;
-                    else if (pxLum >= thresholds[5]) counted[threadIndexOffset + 5] += 1;
+                    Color32 c = tex[i];
+                    // Exact byte equivalent of (c == Color.white || c.a <= 0.5f) without the Color32 -> Color conversion:
+                    // Color == is approximate (sqr diff < 1e-10) but 8-bit channels differ by >= 1/255, so only RGBA 255 matches.
+                    if (c.a <= 127 || (c.r & c.g & c.b & c.a) == 255)
+                        continue;
+
+                    float pxLum = (c.r + c.g + c.b) * Inv765;
+                    totalLum += pxLum;
+                    if (pxLum < thL)
+                    {
+                        pxD++;
+                    }
+                    else
+                    {
+                        totalLumNonDark += pxLum;
+                        if (pxLum >= thS) pxS++;
+                        else if (pxLum >= thH) pxH++;
+                        else if (pxLum >= thHM) pxHM++;
+                        else if (pxLum >= thM) pxM++;
+                        else if (pxLum >= thML) pxML++;
+                        else if (pxLum >= thL) pxL++;
+                    }
+
+                    valid++;
                 }
 
-                counted[threadIndexOffset + 7] += 1;
+                counted[0] = pxS;
+                counted[1] = pxH;
+                counted[2] = pxHM;
+                counted[3] = pxM;
+                counted[4] = pxML;
+                counted[5] = pxL;
+                counted[6] = pxD;
+                counted[7] = valid;
+                lum[0] = totalLum;
+                lum[1] = totalLumNonDark;
             }
         }
     }
