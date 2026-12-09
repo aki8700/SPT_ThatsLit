@@ -2,11 +2,11 @@
 
 > **Unofficial SPT 4.1.x Community Port**
 >
-> This is an **unofficial community port** of **[That's Lit - Logical AI Vision](https://github.com/No3371/SPT_ThatsLit)** originally created by **No3371 / BA**, updated for **SPT 4.1.x (EFT 0.16.9.5.40743)**, **SAIN 4.5.x**, and optional **Fika 2.4.x / Headless 1.5.x**.
+> This is an **unofficial community port** of **[That's Lit - Logical AI Vision](https://github.com/No3371/SPT_ThatsLit)** by **No3371 / BA**, updated for **SPT 4.1.x (EFT 0.16.9.5.40743)**, **SAIN 4.5.x**, and optional **Fika 2.4.x / Headless 1.5.x**.
 >
 > - All credit for the original concept, design, and codebase belongs to **No3371 / BA**.
-> - Released under the original repository's **MIT License** (`Copyright (c) 2023 BA`).
-> - I reached out to the original author regarding an SPT 4.1 port, and since there has been no reply yet, I am sharing this port so the SPT 4.1.x community can use That's Lit now. If No3371 releases an official SPT 4.1 update or requests this port to be archived/removed, I will gladly comply immediately.
+> - Distributed under the original repository's **MIT License** (`Copyright (c) 2023 BA`).
+> - I reached out to the original author regarding an SPT 4.1 port. While waiting for a reply, I am sharing this port so the SPT 4.1.x community can use That's Lit now. If No3371 releases an official SPT 4.1 update or asks for this port to be archived or removed, I will comply immediately.
 > - The port maintainer handles questions about this build. See the [SPT 4.1 port on Forge](https://sp-mod.com/mod/3450/thats-lit-logical-ai-vision-spt-41-port).
 
 {.is-info}
@@ -15,112 +15,137 @@
 
 ### Overview
 
-**That's Lit** is a Single Player Tarkov mod that tunes bot vision logic so AIs mimic realistic human perception capabilities.
+**That's Lit** tunes AI bot vision so bots react to **human players** more like real players do. AI vs. AI detection is unaffected.
 
 [\[Showcase 1\]](https://streamable.com/rbvo7q) [\[Showcase 2\]](https://streamable.com/n889vs) [\[Showcase 3\]](https://streamable.com/1z135g) [\[Showcase 4\]](https://streamable.com/eco0yr) [\[Showcase 5\]](https://streamable.com/unrili) [\[Showcase 6\]](https://imgur.com/a/ORTSSWO) [\[Showcase 7\]](https://imgur.com/a/ia7FYdS) [\[Showcase 8\]](https://streamable.com/lhdbbs) [\[Showcase 9\]](https://streamable.com/1as7m4) [\[Showcase 10\]](https://streamable.com/00td1z) [\[Showcase 11\]](https://streamable.com/810ese)
 
-Let's define ***unfair***: when your bullet hits or whizzes past a bot, it instantly knows your exact position. Bots can see you perfectly fine in pitch darkness as long as you are inside their vision range, and they don't care how dense the foliage and grasses around you are — while we struggle to spot bots with human eyes.
+In vanilla Tarkov, bots see through pitch darkness inside their vision range and ignore dense grass and bushes around you. When a bullet hits or passes near them, they can lock onto your position right away.
 
-This is why **That's Lit** exists: **in SPT, we no longer play against human players — bots need to make human-like mistakes just like real players do.**
+**That's Lit** changes how bots visually confirm human players:
 
-- **Shadow & Lighting Stealth**: Bots can overlook you when you blend into shadows, or spot you faster when you are lit up by lights. Imagine ratting in Night Factory.
-- **Grass & Foliage Concealment**: Traverse fields through dense grasses and bushes without always getting laser-engaged from afar. Imagine proning in Woods.
-- **Imperfect Human-Like Reactions**: Randomness is applied to AI vision checks so bots are no longer machines that spot you 100% inside range and 0% outside range — you can sneak at night, duck into trees/bushes to break aim, and not always get shot the millisecond you peek cover.
+- **Shadow and lighting stealth**: Bots take longer to spot you in darkness and spot you faster under bright lights, muzzle flashes, or active flashlights.
+- **Grass and foliage concealment**: Dense terrain grass and nearby bushes or trees reduce detection chance, especially at range or when you crouch or go prone.
+- **Human-like recognition and surprise delays**: Per-part sight checks, simulated gaze focus, and first-encounter delays prevent instant lock-ons when bots face away, sprint, or catch only a partial silhouette.
 
-#### Understanding the HUD Meters
+#### Understanding the HUD
 
-By default, **2 meters** are displayed in the top-left corner so you can learn the mechanics (both can be disabled in the **F12** menu):
+Under **F12 > That's Lit > 6. Info**, five HUD elements are enabled by default (plus **InfoOffset** and **Info Font Size Override** for layout):
 
-1. **Brightness Meter**: Shows how dark (left) or how bright (right) you currently are.
-2. **Factor Meter**: Cubed brightness score — gives a rough idea of how strongly AIs are actually affected by your brightness.
+1. **Lighting Info**: Displays two bars. The top bar shows your brightness score (`-1` dark on the left to `+1` bright on the right). The bottom bar shows the cubed brightness factor (`score^3`), which stays near flat between `-0.3` and `+0.3` and scales strongly at high brightness or deep darkness.
+2. **Equipment Info**: Displays active visible and IR lights or lasers on your current weapon and headwear versus your holstered or slung weapons (`V ◆◇ IR ◆◇ / ...`). Hidden when no light or laser is active.
+3. **Foliage Info**: Displays the `FOLIAGE` bar when you stand near detected bushes or trees.
+4. **Terrain Info**: Displays the `TERRAIN` bar when surrounding grass gives concealment, switching between prone and upright scoring based on your pose.
+5. **Weather Info**: Displays a `CLEAR` or `CLOUDY` indicator while the brightness module is active.
 
-These meters are only a general indicator: in-raid, every bot is affected individually based on its position, angle, distance, gear, and line of sight. To immediately feel the effect, load into **Night Factory**, watch the meters as you move between light and shadow, or sit in darkness and watch bots walk past you.
+These indicators are local hints only. In a raid, each bot evaluates your angle, distance, pose, line of sight, and optics individually. To test the brightness system quickly, load into **Night Factory**, move between shadows and lights, and watch the meters shift.
 
-#### Difficulty & Balance Note
+#### Difficulty and Balance Note
 
-That's Lit was designed with **SAIN** and **Realism** in mind. It works standalone without them, though the default experience may feel easier depending on your mod list.
+That's Lit is tuned around **SAIN** and gear loadout mods. It works standalone, though default settings can feel forgiving depending on your mod list.
 
-> **Important for Night Raids:** Use a loadout mod (such as Realism, ALP, etc.) that properly equips bots with **NVGs or Flashlights** at night to keep combat balanced. Because That's Lit acts as a post-processor on top of vanilla/other AI mods, try bumping up your SAIN preset before heavily tuning That's Lit's multipliers (though all positive/negative impacts are fully configurable in F12).
+> **Important for Night Raids:** Use a loadout mod (such as Realism or ALP) that equips bots with **NVGs or flashlights** at night so combat stays balanced. Because That's Lit post-processes vision on top of vanilla or AI mods, try raising your SAIN preset first before heavily changing That's Lit's multipliers in F12.
 
 {.is-warning}
 
 ### How It Works
 
-In short, That's Lit delays (or speeds up) bot reaction time in the way a human eye sees a silhouette yet fails to immediately recognize it. Most modules adjust **`SeenCoef`** — the value controlling how long an AI must keep you in sight before visually confirming you.
+#### Core Vision Pipeline
 
-#### Lighting, Weather & Seasons
-- Time of day, cloudiness, shadows, indoor/outdoor state, and season all affect ambient visibility. **Sunny days make you much more visible than overcast/cloudy days.**
-- During the brightest hours of a clear moonlit night, you can be nearly as visible as in daytime; stick to shadows and avoid light sources.
-- **Winter raids** apply balance adjustments that make you slightly easier to spot — avoid open snowy ground.
+In EFT `0.16.9`, That's Lit hooks `EnemyInfo.GetVisibilityChangeSpeedK` to adjust how long a bot must keep you in line of sight before spotting you. It converts the base visibility speed to seconds, applies active stealth or exposure modifiers, and converts the result back to speed. A companion hook on `EnemyPartVision.UpdateVisibility` keeps per-body-part sight thresholds isolated per part.
+
+All final changes obey two global limits:
+
+- Speed-ups never cut sight time below **50%** of the original value.
+- **5. Tweaks > Final Impact Scale (Slower)**, **Final Impact Scale (Faster)**, and **Final Offset** scale or shift every final adjustment.
+
+#### Lighting, Weather, and Seasons
+
+- **6-angle observer camera**: A dedicated camera (default `64x64` via **7. Performance > Resolution Level**, range `32x32` to `128x128`) renders only your player model from six angles and combines the readings so a single lit side stands out.
+- **Ambient and weather model**: Combines pixel brightness with per-map ambient curves driven by time of day, cloudiness, sun and moon shadow raycasts (ignoring glass), overhead cover, bunkers, Interchange parking or Ground Zero basement adjustments, and winter snow. Sunny days make you much easier to spot than overcast days, and bright moonlight can still expose you in the open.
+- **Winter raids**: Winter snow raises outdoor ambient brightness and halves the night-grass darkness bonus, so avoid open snowy ground.
+- **Sudden light changes and contrast**: Sharp increases in brightness over 1 to 3 seconds (flashlights, muzzle flashes, lightning) and high side-to-side contrast in darkness increase visibility.
+- **Close-range fallback**: Within 1 to 11 m, especially while moving fast, darkness stealth is reduced so bots do not stay blind at point-blank range. Tune overall strength with **2. Darkness / Brightness > Darkness Impact Offset** and **Brightness Impact Offset** (both default `0.5`, range `0` to `1`).
 
 ![Lighting example 1](https://imgur.com/iyCbmNa.png)
 ![Lighting example 2](https://imgur.com/yXk3Wpo.png)
 
-- Being illuminated by **any light source** (flashlights, muzzle flashes, lightning/thunder, lamps) hurts your stealth, especially when lighting flickers or changes suddenly.
+#### Active Devices, NVGs, and Thermals
 
-#### Active Devices, NVGs & Thermals
-- **Flashlights & Lasers**: Leaving a flashlight or laser turned on heavily exposes you (**including IR devices** against bots wearing NVGs). Toggle them wisely.
-- **AI NVGs**: Bots wearing NVGs are mostly unaffected by darkness, especially at close range (very dark corners still weaken their NVGs somewhat).
-- **AI Thermals**: Bots using thermal optics/goggles are largely unaffected by darkness and spot you faster — **taking stims like SJ9** nullifies this and restores stealth against thermals.
+- **Flashlights and lasers**: Enabled by **9. Balance > Equipment Check** (default on). Active visible lights and lasers on your current weapon, headwear, and (at lower weight) slung or holstered weapons increase visibility and weaken grass, foliage, and darkness stealth.
+- **Direct flashlight reaction**: With **5. Tweaks > Extra Flashlight Reaction** (default on), shining a visible light within 7.5° directly at a bot (up to 40 m, with at least 3 upper body parts visible) cuts its sight time by up to 75%. Shining a light elsewhere within 15 m can also speed up the nearest bot.
+- **IR devices**: IR flashlights and IR lasers expose you to bots actively using **NVGs** (goggles or NVG scopes).
+- **AI NVGs**: Bots using NVG goggles or scopes nullify most darkness within the optic's field of view, though extreme darkness (`score < -0.65` and `< -0.85`) still weakens their NVGs slightly.
+- **AI Thermals**: Bots using thermal goggles or scopes (within effective distance and field of view) ignore darkness, terrain grass, and bush ratting and treat your brightness as high (`0.7`). Taking a stimulator with the `BodyTemperature` buff (such as **SJ9**) drops that thermal brightness bonus back to `0`.
+- **Optic zoom**: Bots without goggles periodically simulate looking through mounted scopes, scaling effective distance by the optic's zoom inside the scope's field of view.
 
-#### Foliage & Bush Ratting
-- **Distant Foliage Cover**: Nearby foliage standing between you and an AI lowers detection chance (scales with angle up to 90°; configurable up to 5 sampled bushes in F12 to help against multiple bots from different angles). No effect within 10 m; ramps smoothly up to 100% effectiveness at 110 m (~25% at 50 m).
-- **Close-Range Bush Ratting** ([\[Preview\]](https://streamable.com/01r3pb)): Hiding properly inside dense foliage lets AIs overlook you even at close range, similar to live Tarkov. Different bushes and short trees have different pose/height requirements — and you can still be spotted anytime if a bot walks close or turns right toward you.
+#### Foliage and Bush Ratting
+
+- **Distant foliage cover** (**4. Grasses & Foliage > Enable Foliage**, default on): Samples static foliage colliders within **4 m** every ~0.45 s while moving and checks up to **7. Performance > Foliage Samples** (default `1`, max `5`) objects between you and each bot (up to 90° off the line to the bot). It has no effect within **10 m** and ramps quadratically to 100% at **110 m** (16% at 50 m). Scaled by **Foliage Impact Scale**, stronger in low poses and darkness, and halved when a bot looks straight at you.
+- **Close-range bush ratting** (**4. Grasses & Foliage > Enable Bush Ratting**, default on; [Preview](https://streamable.com/01r3pb)): Lets nearby bots overlook you inside supported dense bushes, hedges, ferns, and short trees when they have not recently seen you nearby (unseen, moved more than 30 to 50 m from your last seen position, or unseen for 150 to 300 s and moved more than 10 to 20 m). Pose and distance rules vary by foliage type. Slightly weaker in winter, halved against followers, raiders, rogues, snipers, or active lights, and **always disabled against bosses**.
 
 #### Grasses (Terrain Details)
-- Surrounding terrain grasses within **~3.5 m** in the direction of the bot act as real visual cover — you can crawl prone through dense daytime grass to slip past enemies.
+
+- **Directional 5x5 grass sampling** (**4. Grasses & Foliage > Enable Grasses**, default on): Reads a **5x5 grid** of GPU Instancer terrain detail cells around your feet (including across terrain tile boundaries) into **18 directional and angle buckets**, so only grass in the direction of the checking bot counts.
+- **Pose and slope rules**: Strongest when **prone**. Lying head-up or feet-down on a slope facing a bot reduces prone cover. Crouched and standing grass cover is weaker within 11 m and when a bot looks down at you. Weakened by active lights or lasers, ignored by thermals, and up to 1.5x stronger at 110 m+.
 
 ![Grass concealment example](https://imgur.com/vIcDGZB.png)
 
-- *Note*: A few rare decorative plants manually placed by BSG ([example](https://imgur.com/a/W6Z2HaF)) are not part of Unity's terrain detail system and cannot be detected. Physical hard cover is always safer than grass or bushes.
+- *Note*: Rare decorative plants placed manually by BSG ([example](https://imgur.com/a/W6Z2HaF)) are not part of Unity's terrain detail system and cannot be sampled. Solid hard cover is always safer than grass or bushes.
 
-#### Elevation, Indoor/Outdoor, Movement & Memory
-- **Elevation**: AIs have a chance to overlook players positioned higher up, especially in low poses.
-- **Outside vs. Inside**: Bots outdoors have a small chance to miss players inside buildings (does not apply at close range or when looking straight at you).
-- **Movement**: Sprinting players are spotted faster (unless very dark); sprinting bots notice off-axis targets slower; stationary bots spot you faster.
-- **Distance Bonus & Reset**: Most concealment mechanics are much stronger at long range. Once spotted, you lose the distance bonus until you break line of sight (~1.5 s at 110 m+, longer up close or if actively targeted).
-- **Caution System & Memory**: Similar to SAIN personalities, ~10–20% of bots are *cautious* (harder to fool) and ~30–50% are *careless* (easier to fool). Mechanics are heavily nerfed if a bot saw you recently or at the same spot — **keep relocating!**
-- **Bosses**: Unaffected by default (optional in F12; Bush Ratting remains disabled against bosses for balance).
+#### Position, Movement, Partial Visibility, and Bot Behavior
+
+- **Elevation and anti-sniper**: Bots looking upward (> 15°) can overlook players in low poses. To prevent rooftop cheese, an anti-sniper check can cap sight time to 1 s when you are outdoors more than 5 m above a stationary bot (within 250 m, within 15° horizontally) with open sky overhead.
+- **Outside vs. inside**: Bots outdoors take longer to spot a player who has been inside a building for at least 1 s without an active visible light.
+- **Movement** (**5. Tweaks > Movement Impact**, default on): Sprinting bots take up to ~33% longer to spot off-axis targets (30° to 75°). Stationary bots spot up to ~20% faster. Moving or sprinting players are spotted up to ~20% faster unless prone or in extreme darkness (`score < -0.7`).
+- **Body parts recognition** (**5. Tweaks > Body Parts Recognition**, default on): Exposing fewer body parts delays recognition, especially off-axis and beyond 10 m.
+- **Simulated free look** (**5. Tweaks > Bot Simulated Free Look**, default on): When a bot has not seen its goal enemy for more than 2 s, it shifts a virtual gaze focus across its forward arc (narrowed when aiming or wearing goggles).
+- **Distance reset and combat continuity**: Once a bot spots you, distance concealment resets until you break line of sight (~1.6 s at 110 m+, ~8.3 s at 50 m, ~9.6 s at 10 m; up to ~3x longer if you stay near your last seen spot). Stealth delays are also suppressed for ~0.2 s right after being seen, and reduced if you fire straight at the bot or use a mounted weapon.
+- **Caution and bot tiers**: Bots are assigned fixed caution tiers by ID (`Id % 10`): **20%** cautious (harder to fool), **30%** standard, and **50%** careless (easier to fool). Followers, Raiders, Rogues, Scav Snipers, and Cultist Warriors receive half-strength stealth effects. **Bosses** are excluded by default (**9. Balance > Include Bosses** enables half-strength vision effects without bush ratting). **9. Balance > PMC Only Mode** limits the mod to PMC bots.
 
 #### Additional Fairness Patches
-- **Sprint Inertia Aim Delay**: Delays bot aim right after exiting a sprint so they stop instant *head,eyes* shots while sliding out of inertia.
-- **Surprise-Attack Back-of-Head Cancel**: When a bot is told it "sees" you while facing away (or during a long-range surprise attack), That's Lit can cancel instant lock-on and instead alert the bot to seek cover from your general direction.
-- **Vision Distance Compensation**: Restores reasonable bot vision distance when ambience is bright, when you are lit up in the dark, or when bots wear NVGs/thermals — balancing out SAIN's simple time/weather distance reduction.
-- **Blind-Fire Scatter**: Forces bots' aim point to scatter randomly when blind-firing.
-- **Optional Reaction Fluctuation**: When the Brightness module is turned off, adds subtle human-like variation to confirmation times (enabled by default).
 
-#### Notes & Compatibility
-- AIs still hear you — especially with SAIN, noise will give you away even in pitch darkness.
-- Because vision checks happen per body part with added randomness, *head,eyes* deaths tend to occur less frequently as a side effect.
-- **That's Lit rarely conflicts with other mods**: it adjusts vision calculation values rather than replacing AI behavior trees.
-- **Maps**: The Brightness module is supported on hardcoded maps: **Customs**, **Woods**, **Shoreline**, **Interchange**, **Reserve**, **Lighthouse**, **Streets of Tarkov**, **Ground Zero**, and **Night Factory** (plus optional **Hideout** in Debug settings). Brightness is automatically disabled on **Day Factory**, **The Lab** (bright everywhere, saving FPS), and any unregistered map (such as **The Labyrinth** or custom maps), while other non-brightness modules still operate.
+- **Encountering Patch** (**3. Encountering Patch > Enable**, default on): When a non-boss bot first "sees" you while facing away (70° to 100°+ beyond 3.5 m) or during a long-range surprise attack (10 to 110 m), That's Lit can cancel instant lock-on and send a vague danger point (2 to 50 m radius) instead. It also adds a brief aim delay (`_nextAimingDelay`, reset cleanly after `CalcTimeShoot` with SAIN 4.5.x) and a chance to miss the first shot when a bot acquires you unexpectedly or while sprinting.
+- **Nearest Bot Steering** (**5. Tweaks > Nearest Bot Steering**, default on): Lets the nearest non-sprinting bot occasionally glance sideways, or turn toward you at close range (< 5 m) after recently seeing you or noticing your flashlight beam hit a nearby surface (< 20 m).
+- **Vision Distance Compensation** (**2. Darkness / Brightness > Extra Vision Distance Scale**, default `1`): Extends sensor distance (reduced by fog, while respecting SAIN vision-cone rejections) for thermals, NVGs in darkness (up to +100 m), bright daytime ambience, and lit players in darkness. Set to `0` if you play without SAIN and want vanilla spotting ranges.
+- **Blind-Fire Scatter** (**9. Balance > Force Blind Fire Scatter**, default on): Scatters bot blind-fire aim points (`0.35 m` at 3 m up to `5 m` at 200 m, capped at 45% of distance).
+- **Alternative Reaction Fluctuation** (**5. Tweaks > Alternative Reaction Fluctuation**, default on): Adds subtle caution-based variance to sight time when the Brightness module is disabled or unsupported on the map.
+
+#### Maps and Limitations
+
+- **Supported brightness maps**: **Customs**, **Woods**, **Shoreline**, **Interchange**, **Reserve**, **Lighthouse**, **Streets of Tarkov**, **Ground Zero**, and **Night Factory** (each toggleable in **2. Darkness / Brightness**), plus optional **8. Debug > Hideout**.
+- **Auto-disabled maps**: Brightness is automatically disabled on **Day Factory**, **The Lab**, and any unregistered or custom map (such as **The Labyrinth**). Foliage and terrain grass checks are also disabled on Factory, The Lab, and Hideout. Non-brightness modules still run on unregistered maps.
+- **Sound is unchanged**: Bots still hear footsteps, gunfire, and reloads normally.
 
 ### SPT 4.1 Port & Performance
 
 #### Supported Versions
+
 - **SPT**: `4.1.x` (built for SPT `4.1.6` / EFT `0.16.9.5.40743`; played in raids on a Fika Headless setup)
 - **SAIN**: `4.5.x` (optional, recommended; raid-tested with `4.5.1`)
 - **COMET**: optional (raid-tested with `1.3.0`; see the COMET tab)
 - **Fika / Headless**: Optional Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon (raid-tested with Fika `2.4.6`)
 
 #### What Changed in This SPT 4.1.x Port
-- **EFT `0.16.9.5.40743` & SAIN `4.5.x` Compatibility**:
-  - Updated `SeenCoefPatch` (corrected speed/time polarity + double precision + `_allPartsVision.HasLineOfSight`), `PartVisionThresholdPatch`, `ExtraVisibleDistancePatch` (prevents SAIN double distance addition + thermal goggle support), `EncounteringPatch` (`AimingManager.CurrentAiming` + visibility clear), and `BlindFirePatch`.
-  - Updated terrain grass sampling for EFT 0.16.9 GPU Instancer (`GPUInstancerDetailCell`) and safe `TarkovApplication.Exist` lookup.
-  - Added SAIN `4.5.x` `_nextAimingDelay` compatibility. *(The `Interrupt SAIN No Bush` option is removed because SAIN 4.5.x no longer has the component it hooked.)*
-  - Disabled upstream SPT 3.10 `UpdateNotifier` checks so no false update warnings appear.
-- **Optional Fika `2.4.x` + Headless `1.5.x` Support (`ThatsLit.Sync`)**:
-  - Full client-to-host synchronization of **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib.
-  - Headless (`-batchmode`) automatically bypasses GPU camera creation while keeping foliage and synced client brightness/grass scores active for bots.
-- **Version numbering**: Releases before 1.416.1 were numbered `1.4100.x`. The current line starts at `1.416.1`, which is a plain SemVer number but lower than `1.4100.5`. Delete the old `ThatsLit.Core.dll` / `ThatsLit.Sync.dll` before upgrading. `1.416.1` is the old `1.4100.5` with the archive layout fixed (it extracts straight into the SPT root, and Fika Sync is a separate archive), and no gameplay change.
-- **Stability & Polish**:
-  - Optional SAIN and COMET compatibility hooks are isolated in individual exception guards, so a third-party update cannot break plugin load. Startup and lifecycle checks are hardened.
-  - Logging goes through a single `"That's Lit"` source without per-log stack-trace overhead, and repeated stopwatch warning toasts are suppressed.
-  - F12 descriptions, ordering, and ranges are cleaned up. The duplicate `Bot Look Direction Tweaks` toggle is replaced by `Nearest Bot Steering`, and the missing-Sync notice points to the separate Sync addon download.
+
+- **EFT `0.16.9.5.40743` vision and terrain**:
+  - Ported `SeenCoefPatch` to `EnemyInfo.GetVisibilityChangeSpeedK` with double-precision speed-to-seconds conversion, added `PartVisionThresholdPatch` on `EnemyPartVision.UpdateVisibility`, and updated `ExtraVisibleDistancePatch` (`GetAdditionalSensorDistance`), `EncounteringPatch` (`AimingManager.CurrentAiming` + cancelled-vision cleanup), and `BlindFirePatch` (`BotAimingData.UpdateEndTargetPoint`).
+  - Updated terrain grass sampling for EFT `0.16.9` GPU Instancer (`GPUInstancerDetailCell`) and safe `TarkovApplication.Exist` lookup.
+- **SAIN `4.5.x` and COMET compatibility**:
+  - Added SAIN `4.5.x` night-delay handoff, `_nextAimingDelay` reset handling, and double vision-distance prevention, plus COMET lighting handoff.
+  - Isolated optional SAIN and COMET hooks in individual exception guards so third-party updates cannot break plugin load.
+  - Removed the `Interrupt SAIN No Bush` option (SAIN 4.5.x no longer has that component) and disabled the upstream SPT 3.10 `UpdateNotifier` check.
+- **Optional Fika `2.4.x` and Headless `1.5.x` Sync (`ThatsLit.Sync`)**:
+  - Syncs client **brightness** and **18-bucket directional grass concealment (prone and non-prone)** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib with rate-limiting and staleness fail-open.
+  - Headless (`-batchmode`) skips GPU camera creation automatically while keeping foliage checks and synced client scores active for bots.
+- **Packaging and version numbering**:
+  - Releases before `1.416.1` were numbered `1.4100.x`. The current line starts at `1.416.1` (a SemVer number lower than `1.4100.5`), so delete old `ThatsLit.Core.dll` and `ThatsLit.Sync.dll` files before upgrading.
+  - `1.416.1` matches `1.4100.5` in gameplay, with a fixed archive layout that extracts straight into the SPT root and ships Fika Sync as a separate addon zip.
+- **Stability and F12 cleanup**:
+  - Unified logging under `"That's Lit"`, tightened F12 labels and ranges, replaced the duplicate `Bot Look Direction Tweaks` toggle with `Nearest Bot Steering`, and pointed the missing-Sync notice to the separate Sync download.
 
 #### Performance improvements
 
-**Brightness camera.** If you use That's Lit for lighting, enable **F12 > That's Lit > 2. Darkness / Brightness > Throttle Camera** to reduce camera renders. The default is off. The camera keeps readings from six angles. With throttling on, it reuses those readings between renders. The default cap is 18 renders per second during movement or a change in pose, light, gunfire or shadow. After a sweep, the idle cap ranges from 6 Hz in darkness to 1 Hz in bright light. Adjust the active and idle caps with **Camera Max Rate (Hz)** and **Camera Idle Rate (Hz)**. These rates count individual angles. A full sweep takes six renders.
+**Brightness camera.** If you use That's Lit for lighting, enable **F12 > That's Lit > 2. Darkness / Brightness > Throttle Camera** to reduce camera renders. The default is off. The camera keeps readings from six angles. With throttling on, it reuses those readings between renders. The default cap is 18 renders per second during movement or a change in pose, light, gunfire or shadow. After a sweep, the idle cap ranges from 6 Hz in darkness to 1 Hz in bright light. Adjust the active and idle caps with **Camera Max Rate (Hz)** and **Camera Idle Rate (Hz)**. These rates count individual angles. A full sweep takes six renders. (Default **7. Performance > Resolution Level** is `2`, or `64x64`.)
 
 **Foliage checks.** The port indexes static foliage when needed. If the index finds no candidate within 4 m of the player, That's Lit skips the physics query. Otherwise it runs the usual query. **Foliage Spatial Grid** is on by default. Turn it off if another mod adds or moves foliage colliders during a raid.
 
@@ -133,16 +158,16 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.
-4. If using the brightness module, enable **Throttle Camera** to limit camera renders. With COMET, choose the lighting settings in the **COMET** tab.
+4. If using the brightness module, enable **2. Darkness / Brightness > Throttle Camera** to limit camera renders. With COMET, choose the lighting settings in the **COMET** tab.
 
 > **Solo players do NOT need the Fika Sync addon.** It is a separate download and is not included in this archive.
 
 {.is-info}
 
 #### Fika Co-op & Local Headless (Optional)
-1. Install `BepInEx\plugins\ThatsLit\` (from step 2 above) on **both** all clients and the host / Headless instance.
-2. Download the separate **That's Lit Sync** addon (`ThatsLitSync_<version>_Fika2.4.zip`, same version as the main archive) and extract it into your SPT root folder on **both** all clients and the host / Headless instance (so `ThatsLit.Core.dll` and `ThatsLit.Sync.dll` sit side by side in `BepInEx\plugins\ThatsLit\`).
-3. On Headless (`-batchmode`), GPU camera rendering is skipped automatically while bots use each client's synced brightness, synced 18-bucket prone grass concealment, and local foliage checks.
+1. Install `BepInEx\plugins\ThatsLit\` (from step 2 above) on all clients and on the host or Headless instance.
+2. Download the separate **That's Lit Sync** addon (`ThatsLitSync_<version>_Fika2.4.zip`, same version as the main archive) and extract it into your SPT root folder on all clients and on the host or Headless instance (so `ThatsLit.Core.dll` and `ThatsLit.Sync.dll` sit side by side in `BepInEx\plugins\ThatsLit\`).
+3. On Headless (`-batchmode`), GPU camera rendering is skipped automatically while bots use each client's synced brightness, synced 18-bucket directional grass concealment (prone and non-prone), and local foliage checks.
 
 #### Custom Gear Compatibility (`*.thatslitcompat.json`)
 Custom lights, lasers, NVGs, and thermal optics/goggles from other mods can be registered by dropping any `*.thatslitcompat.json` file anywhere inside `BepInEx\plugins\`. Refer to `default.thatslitcompat.json`, `empty.thatslitcompat.json`, and `That's Lit Compat Guide.md` included in the zip.
@@ -158,14 +183,14 @@ Night vision and thermal goggles without an entry use the generic vanilla values
 SAIN 4.5.x slows a bot's first sight at night, and That's Lit also delays it from your brightness. That's Lit removes SAIN's night delay for each human player it has brightness for, so darkness is judged once. Bots therefore spot you sooner at night than in earlier versions. If bots now react too fast in the dark, raise **2. Darkness / Brightness > Darkness Impact Offset** (default 0.5, maximum 1) on the machine that hosts the AI. On a headless host, edit `BepInEx\config\bastudio.thatslit.cfg`.
 
 - SAIN's light effects stay: your white light, laser, or IR device still speeds up detection, and so does a bot's own light when you are in its range.
-- SAIN still applies its weather modifier, because That's Lit does not model fog or rain. SAIN's night vision distance is unchanged.
+- SAIN still applies its weather modifier, because That's Lit does not model fog or rain in its brightness score (fog only scales down distance compensation). This handoff leaves SAIN's night vision distance reduction intact, while That's Lit separately compensates distance for bright scenes, active lights, NVGs, and thermals via **2. Darkness / Brightness > Extra Vision Distance Scale**.
 - SAIN still applies its night delay to AI targets, to maps without That's Lit brightness, and to human players without it, such as Fika players on a headless AI host without ThatsLit.Sync.
 
 ### COMET
 
 For COMET 1.0.0 through 1.3.0, use SPT 4.1.6 and official SAIN 4.5.1. You can keep your custom SAIN preset. [COMET installation guide](https://github.com/Chazut/COMET/blob/1.3.0/README.md)
 
-COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players on a headless AI host without ThatsLit.Sync. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.3.0/Client/LocalExposureAdapter.cs)
+COMET adjusts how quickly bots first spot a target in shadow. That's Lit adjusts how quickly bots see a human player. That's Lit detects COMET and skips COMET's lighting adjustment for each human player whose brightness That's Lit samples, so darkness delays first detection only once. COMET still applies its lighting to AI targets and to human players without That's Lit brightness, such as Fika players on a headless AI host without ThatsLit.Sync. The BepInEx log shows `COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.` when the handoff is active. [COMET lighting implementation](https://github.com/Chazut/COMET/blob/1.3.0/Client/LocalExposureAdapter.cs)
 
 | Which mod should handle lighting for human players? | Settings |
 | --- | --- |
@@ -190,37 +215,42 @@ Mods that change which bots spawn or what gear they carry (Progressive Bot Syste
 ### Recommended Mods & SAIN
 
 #### SAIN (4.5.x) Tuning Tips
-- **Try one tier harder**: Because That's Lit slows bot recognition when you use darkness and concealment well, raising your SAIN preset by a tier (e.g., *I Like Pain* or *Death Wish*) gives a very rewarding PvP-like feel. **SAIN decides how dangerous bots are when they clearly see you; That's Lit decides how humanly blind they become when you use cover and shadows.**
-- **Night Visibility Tuning**: Because That's Lit replaces SAIN's night sight delay for human players it samples, adjust **That's Lit > 2. Darkness / Brightness > Darkness Impact Offset** (default `0.5`, range `0`–`1`) on the AI host rather than SAIN's `Night Vision Modifier` — lower it if bots feel too blind at night, or raise it if bots react too fast in the dark. (SAIN's `Night Vision Modifier` only affects AI targets and maps or players without That's Lit brightness.)
-- **Not Looking At Bot**: SAIN nerfs bots when you aren't facing them; consider adjusting or disabling this if stacking with That's Lit feels too forgiving.
+
+- **Raise your SAIN preset by one tier**: Because That's Lit slows bot recognition when you use shadow and cover, stepping up your SAIN preset (for example, to *I Like Pain* or *Death Wish*) keeps gunfights sharp. SAIN sets how lethal bots are once they see you; That's Lit sets how humanly blind they are while you hide.
+- **Night visibility**: Because That's Lit replaces SAIN's night sight delay for human players it samples (see the **SAIN** tab), tune **2. Darkness / Brightness > Darkness Impact Offset** (default `0.5`, range `0` to `1`) on the AI host instead of SAIN's `Night Vision Modifier`. SAIN's `Night Vision Modifier` only affects AI targets and players or maps without That's Lit brightness.
+- **Vision distance**: **2. Darkness / Brightness > Extra Vision Distance Scale** (default `1`) compensates for SAIN's time and weather distance reductions when you are lit or bots use NVGs or thermals. Set it to `0` if you run without SAIN.
+- **Not Looking At Bot**: SAIN slows bots when you face away from them. Lower or disable it in SAIN if stacking with That's Lit feels too forgiving.
 
 ![SAIN Not Looking At Bot](https://i.imgur.com/CnscljG.jpeg)
 
 - **Vision Speed Modifiers**:
-  - **Movement**: Pick either SAIN's or That's Lit's movement modifier — stacking both can over-buff/over-nerf sprinting visibility.
-  - **Elevation**: Usually fine with both enabled; tweak if high-ground stealth feels too strong.
-  - **Peripheral Vision & Pose**: Both work alongside That's Lit (That's Lit applies them per-mechanic rather than globally); tune down in SAIN if bots seem unaware in peripheral view or too slow to spot crouched/prone players.
+  - **Movement**: Prefer either SAIN's movement modifier or **5. Tweaks > Movement Impact** so sprinting penalties do not double-stack. Note that disabling **Movement Impact** in That's Lit also turns off its sprinting-bot and stationary-bot modifiers.
+  - **Elevation**: Works alongside SAIN. Lower SAIN's elevation modifier if high-ground stealth feels too strong.
+  - **Peripheral Vision and Pose**: Both stack safely with That's Lit (which applies angle and pose per mechanic). Tune them down in SAIN if bots seem too slow to spot crouched or prone players in peripheral view.
 
 ![SAIN Movement](https://i.imgur.com/RjKIxTu.jpeg)
 ![SAIN Elevation](https://i.imgur.com/ED6FFhz.jpeg)
 ![SAIN Peripheral Vision](https://i.imgur.com/zhgljRQ.jpeg)
 ![SAIN Pose](https://i.imgur.com/Z3KkF0r.jpeg)
 
-- **Headshot Protection**: Less necessary with That's Lit thanks to per-body-part recognition randomness.
+- **Headshot Protection**: Less needed with That's Lit because per-body-part checks add natural variation.
 
-#### Other Great Pairings & Visual Mod Notes
-- **Night Loadout Mods (Realism, ALP, etc.)**: Strongly recommended so bots spawn with proper NVGs and flashlights in night raids. *(Do not stack multiple loadout mods together.)*
-- **Spawn / AI Behavior Mods (Questing Bots, Looting Bots, SWAG+DONUTS / ORBIT)**: Pair naturally with That's Lit for lively, unpredictable raids.
-- **Visual Overhaul / Reshade Mods**: Mods or Reshade presets that artificially brighten dark scenes only change what *you* see, not the underlying lighting the camera measures — which can make bots seem unreasonably blind in areas that look bright on your monitor. Mods that disable terrain grass rendering (like GrassCutter) work cleanly since no grass data is reported.
+#### Other Pairings and Visual Mod Notes
+
+- **Night loadout mods (Realism, ALP)**: Recommended so bots carry NVGs and flashlights in night raids. Do not stack multiple loadout mods together.
+- **Spawn and AI behavior mods (Questing Bots, Looting Bots, SWAG+DONUTS / ORBIT)**: Pair cleanly with That's Lit for varied raids.
+- **Visual overhauls, Reshade, and grass mods**: Post-processing or Reshade presets that brighten dark areas change what you see on screen, not the raw scene the observer camera measures, so bots can seem too blind in areas that look bright to you. Mods that remove terrain grass rendering (like GrassCutter) work cleanly because no grass data is reported. See the **Compatibility** tab for raid-tested mods.
 
 ### Credits & Fun Facts
 
 #### Original Author's Fun Facts (by No3371)
-- What we see on screen is heavily post-processed — raw Unity cameras observe a much darker, paler scene than the player's eyes do.
-- In Tarkov, the first-person player character literally has **no thorax** (you are just a running pair of arms and legs), so lights hitting only the chest can't be observed directly.
+
+- What we see on screen is heavily post-processed. Raw Unity cameras observe a much darker, paler scene than the player's eyes do.
+- In Tarkov, the first-person player character has **no thorax** (only arms and legs), so lights hitting only the chest cannot be observed directly.
 - No3371 started learning EFT modding by downloading Solarint's SAIN, stripping it down to understand BepInEx and Tarkov's AI internals, and building That's Lit from there.
 
 #### Credits & License
+
 - **Original Author & Mod**: [No3371 / BA (`No3371/SPT_ThatsLit`)](https://github.com/No3371/SPT_ThatsLit)
 - **Original Credits**: Solarint (SAIN), DrakiaXYZ (VersionChecker)
 - **SPT 4.1.x Port Source Code**: [aki8700/SPT_ThatsLit](https://github.com/aki8700/SPT_ThatsLit)
