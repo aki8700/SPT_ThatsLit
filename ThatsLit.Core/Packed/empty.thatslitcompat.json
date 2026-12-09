@@ -25,7 +25,7 @@
         {
             "id": "_example_scope",
             "_comment": "_example_scope",
-            "template": "_example_nv_scope_template"
+            "template": "_example_nv_scope"
         }
     ],
     "goggleTemplates": [

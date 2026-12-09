@@ -112,7 +112,7 @@ In short, That's Lit delays (or speeds up) bot reaction time in the way a human 
 - **Optional Fika `2.4.x` + Headless `1.5.x` Support (`ThatsLit.Sync`)**:
   - Full client-to-host synchronization of **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) over Fika 2.4 LiteNetLib.
   - Headless (`-batchmode`) automatically bypasses GPU camera creation while keeping foliage and synced client brightness/grass scores active for bots.
-- **Version numbering**: Releases before 1.416.1 were numbered `1.4100.x`. The current line starts at `1.416.1`, which is a plain SemVer number but lower than `1.4100.5`. Delete the old `ThatsLit.Core.dll` / `ThatsLit.Sync.dll` before upgrading. `1.416.1` is the old `1.4100.5` with the archive layout fixed (it extracts straight into the SPT root, and Fika Sync is a separate archive), the shipped `empty.thatslitcompat.json` example typo fixed (it caused a false error in the BepInEx log), and no gameplay change.
+- **Version numbering**: Releases before 1.416.1 were numbered `1.4100.x`. The current line starts at `1.416.1`, which is a plain SemVer number but lower than `1.4100.5`. Delete the old `ThatsLit.Core.dll` / `ThatsLit.Sync.dll` before upgrading. `1.416.1` is the old `1.4100.5` with the archive layout fixed (it extracts straight into the SPT root, and Fika Sync is a separate archive), and no gameplay change.
 - **Stability & Polish**:
   - Optional SAIN and COMET compatibility hooks are isolated in individual exception guards, so a third-party update cannot break plugin load. Startup and lifecycle checks are hardened.
   - Logging goes through a single `"That's Lit"` source without per-log stack-trace overhead, and repeated stopwatch warning toasts are suppressed.
