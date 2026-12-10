@@ -40,6 +40,7 @@ namespace ThatsLit
         public Player Player { get; internal set; }
         public float fog, rain, cloud;
         AsyncGPUReadbackRequest gquReq;
+        const float InitialIndoorSpawnOffsetSeconds = 10f;
         internal float lastOutside;
         /// <summary>
         /// 0~10
@@ -62,7 +63,7 @@ namespace ThatsLit
         // CheckEffectDelegate (reflection + CreateDelegate on Player.ActiveHealthController) was removed:
         // Fika ObservedPlayer has no ActiveHealthController, which made CreateDelegate throw ArgumentException.
         // Use Player?.ActiveHealthController?.HasStimulatorBuff(...) directly instead.
-        static float canLoadTime = 0;
+        static int prefabCreatedFrame = -1;
         internal RaycastHit flashLightHit;
         internal BotOwner lastNearest;
         ThatsLitGameworld gameworld;
@@ -129,61 +130,66 @@ namespace ThatsLit
             // Headless (batchmode) never renders: no camera prefab is needed, and remote ObservedPlayers
             // must still be set up so foliage / proxy brightness (from That's Lit Sync) apply to bots.
             if (Application.isBatchMode) return true;
+            return TryEnsureCameraPrefab();
+        }
 
-            // Prefab already built: same result as the final return below, without re-traversing CameraManager every frame.
-            if (prefab != null) return canLoadTime + 10 < Time.realtimeSinceStartup;
+        internal static bool TryEnsureCameraPrefab ()
+        {
+            if (Application.isBatchMode) return false;
+
+            // Wait one frame after cloning so MonoBehaviour.Destroy(c) completes before instantiating per-player cameras.
+            if (prefab != null) return Time.frameCount > prefabCreatedFrame;
 
             Camera opticCamera = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.Camera;
-            if (opticCamera != null
-             && prefab == null)
-            {
-                bool wasActive = opticCamera.gameObject.activeSelf;
-                opticCamera.gameObject.SetActive(false);
-                prefab = GameObject.Instantiate<Camera>(opticCamera);
-                opticCamera.gameObject.SetActive(wasActive);
-                prefab.gameObject.name = "That's Lit Camera (Prefab)";
-                prefab.targetTexture = null;
-                foreach (var c in prefab.gameObject.GetComponents<MonoBehaviour>())
-                switch (c) {
-                    case VolumetricLightRenderer volumetricLightRenderer:
-                        if (ThatsLitPlugin.VolumetricLightRenderer.Value) volumetricLightRenderer.IsOptic = false;
-                        else
-                        {
-                            volumetricLightRenderer.enabled = false;
-                            MonoBehaviour.Destroy(c);
-                        }
-                        break;
-                    case AreaLightManager areaLightManager:
+            if (opticCamera == null) return false;
+
+            bool wasActive = opticCamera.gameObject.activeSelf;
+            opticCamera.gameObject.SetActive(false);
+            prefab = GameObject.Instantiate<Camera>(opticCamera);
+            opticCamera.gameObject.SetActive(wasActive);
+            prefab.gameObject.name = "That's Lit Camera (Prefab)";
+            prefab.enabled = false;
+            prefab.targetTexture = null;
+            UnityEngine.Object.DontDestroyOnLoad(prefab.gameObject);
+            foreach (var c in prefab.gameObject.GetComponents<MonoBehaviour>())
+            switch (c) {
+                case VolumetricLightRenderer volumetricLightRenderer:
+                    if (ThatsLitPlugin.VolumetricLightRenderer.Value) volumetricLightRenderer.IsOptic = false;
+                    else
+                    {
+                        volumetricLightRenderer.enabled = false;
                         MonoBehaviour.Destroy(c);
-                        break;
-                    default:
-                        MonoBehaviour.Destroy(c);
-                        break;
-                }
-                prefab.clearFlags = CameraClearFlags.SolidColor;
-                prefab.backgroundColor = new Color (0, 0, 0, 0);
-
-                prefab.nearClipPlane = 0.001f;
-                prefab.farClipPlane = 3.5f;
-
-                prefab.cullingMask = LayersMaskController.PlayerMask;
-                prefab.fieldOfView = 44;
-                prefab.useOcclusionCulling = false;
-                prefab.allowMSAA = false;
-                prefab.allowDynamicResolution = false;
-
-
-                canLoadTime = Time.realtimeSinceStartup;
-                Logger.LogWarning($"[That's Lit] Can load players. Time: {canLoadTime}");
-                return false; // wait for next frame
+                    }
+                    break;
+                case AreaLightManager areaLightManager:
+                    MonoBehaviour.Destroy(c);
+                    break;
+                default:
+                    MonoBehaviour.Destroy(c);
+                    break;
             }
+            prefab.clearFlags = CameraClearFlags.SolidColor;
+            prefab.backgroundColor = new Color (0, 0, 0, 0);
 
-            return prefab != null && canLoadTime + 10 < Time.realtimeSinceStartup;
+            prefab.nearClipPlane = 0.001f;
+            prefab.farClipPlane = 3.5f;
+
+            prefab.cullingMask = LayersMaskController.PlayerMask;
+            prefab.fieldOfView = 44;
+            prefab.useOcclusionCulling = false;
+            prefab.allowMSAA = false;
+            prefab.allowDynamicResolution = false;
+
+            prefabCreatedFrame = Time.frameCount;
+            Logger.LogInfo($"[That's Lit] Camera prefab created at frame {prefabCreatedFrame}.");
+            return false; // wait for next frame so destroyed components are removed
         }
 
         internal void Setup (ThatsLitGameworld gameworld)
         {
             setupTime = Time.time;
+            bool spawnedInside = Player?.AIData != null && Player.AIData.IsInside;
+            lastOutside = spawnedInside ? Time.time - InitialIndoorSpawnOffsetSeconds : Time.time;
             if (Player != null && Player.IsYourPlayer)
                 DebugInfo = new PlayerDebugInfo();
 
@@ -197,16 +203,16 @@ namespace ThatsLit
              || !ThatsLitPlugin.EnabledLighting.Value
              || gameworld?.ScoreCalculator == null // Disabled on the map?
              || Application.isBatchMode // No rendering on headless; scores arrive as proxy values (ThatsLitAPI.ToggleBrightnessProxyDirect)
-             || prefab == null)
+             || IsBrightnessProxyRequested
+             || (PlayerLitScoreProfile != null && PlayerLitScoreProfile.IsProxy))
                 return;
-
-            if (PlayerLitScoreProfile != null && PlayerLitScoreProfile.IsProxy) return;
 
             Transform parentTransform = null;
             if (cam == null)
             {
                 parentTransform = Player.Transform?.Original;
                 if (parentTransform == null) return;
+                if (!TryEnsureCameraPrefab()) return;
             }
 
             if (PlayerLitScoreProfile == null) PlayerLitScoreProfile = new PlayerLitScoreProfile(this);
@@ -402,7 +408,7 @@ namespace ThatsLit
                 if (!ThatsLitPlugin.EnabledFoliage.Value) Foliage = null;
                 if (!ThatsLitPlugin.EnableEquipmentCheck.Value) LightAndLaserState = default;
 
-                if (Player.AIData != null && !Player.AIData.IsInside)
+                if (Player.AIData == null || !Player.AIData.IsInside)
                     lastOutside = Time.time;
 
                 bool inBunker = EnvironmentManager.Instance?.InBunker == true;
@@ -445,13 +451,16 @@ namespace ThatsLit
                     {
                         gameworld.CheckTerrainDetails(bodyPos, TerrainDetails);
                         if (gameworld.terrainDetailsUnavailable && !IsTerrainProxyRequested) TerrainDetails = null;
-                        ThatsLitAPI.InvokePlayerSurroundingTerrainSampled(this);
-                        if (ThatsLitPlugin.TerrainInfo.Value && TerrainDetails != null)
+                        if (TerrainDetails != null)
                         {
-                            var score = gameworld.CalculateDetailScore(TerrainDetails, Vector3.zero, 0, 0);
-                            terrainScoreHintProne = score.prone;
-                            var pf = Utility.GetPoseFactor(Player.PoseLevel, (Player.Physical != null && Player.Physical.MaxPoseLevel > 0f ? Player.Physical.MaxPoseLevel : 1f), Player.IsInPronePose);
-                            terrainScoreHintRegular = Utility.GetPoseWeightedRegularTerrainScore(pf, score);
+                            ThatsLitAPI.InvokePlayerSurroundingTerrainSampled(this);
+                            if (ThatsLitPlugin.TerrainInfo.Value)
+                            {
+                                var score = gameworld.CalculateDetailScore(TerrainDetails, Vector3.zero, 0, 0);
+                                terrainScoreHintProne = score.prone;
+                                var pf = Utility.GetPoseFactor(Player.PoseLevel, (Player.Physical != null && Player.Physical.MaxPoseLevel > 0f ? Player.Physical.MaxPoseLevel : 1f), Player.IsInPronePose);
+                                terrainScoreHintRegular = Utility.GetPoseWeightedRegularTerrainScore(pf, score);
+                            }
                         }
                     }
                 }
@@ -503,9 +512,11 @@ namespace ThatsLit
 
                 overheadHaxRating = UpdateOverheadHaxCastRating(bodyPos, overheadHaxRating);
 
-                if ((PlayerLitScoreProfile == null
-                  || (!PlayerLitScoreProfile.IsProxy && (cam == null || rt == null) && !Application.isBatchMode))
-                 && ThatsLitPlugin.EnabledLighting.Value)
+                if (!Application.isBatchMode
+                 && ThatsLitPlugin.EnabledLighting.Value
+                 && gameworld.ScoreCalculator != null
+                 && !IsBrightnessProxyRequested
+                 && (PlayerLitScoreProfile == null || (!PlayerLitScoreProfile.IsProxy && (cam == null || rt == null))))
                 {
                     MaybeEnableBrightness();
                     return;
@@ -823,7 +834,9 @@ namespace ThatsLit
                      && lastNearest.Mover.IsMoving == true && nearestBotPlayer.IsSprintEnabled == false
                     //  && lastNearest.Steering.SteeringMode == EBotSteering.ToMovingDirection
                      && Vector3.Distance(Player.Position, lastNearest.Position) < 5f
-                     && UnityEngine.Random.Range(0f, 1f) < 0.6f * Mathf.InverseLerp(15f, 5f, Time.time - nearestBotGoalEnemy.TimeLastSeenReal) + 0.5f * Mathf.InverseLerp(7.5f, 1f, Vector3.Distance(Player.Position, nearestBotGoalEnemy.EnemyLastPositionReal)))
+                     && RollPerSecond(
+                         Mathf.Clamp01(0.6f * Mathf.InverseLerp(15f, 5f, Time.time - nearestBotGoalEnemy.TimeLastSeenReal) + 0.5f * Mathf.InverseLerp(7.5f, 1f, Vector3.Distance(Player.Position, nearestBotGoalEnemy.EnemyLastPositionReal))),
+                         Time.fixedDeltaTime))
                     {
                         lastNearest.Steering.LookToPoint(Player.Position);
                         if (DebugInfo != null)
@@ -840,7 +853,7 @@ namespace ThatsLit
                      && lastNearest.Mover.IsMoving == true && !nearestBotPlayer.IsSprintEnabled
                      && Time.time - lastOutside > 1f
                      && Time.time - throttler.lastForceLook > 1f
-                     && UnityEngine.Random.Range(0f, 1f) < 0.05f * Mathf.InverseLerp(5f, 1f, nearestBotGoalEnemy.Distance))
+                     && RollPerSecond(0.35f * Mathf.InverseLerp(5f, 1f, nearestBotGoalEnemy.Distance), Time.fixedDeltaTime))
                     {
                         lastNearest.Steering?.LookToPoint(Player.Position);
                         if (DebugInfo != null)
@@ -874,7 +887,7 @@ namespace ThatsLit
                      && Vector3.Angle(lastNearest.LookDirection, flashLightHit.normal) > 90f
                      && Vector3.Angle(lastNearest.LookDirection, flashLightHit.point - botHeadPos) < 90f
                      && Vector3.Angle(lastNearest.LookDirection, Player.Position - botHeadPos) > 30f
-                     && UnityEngine.Random.Range(0f, 1f) < 0.05f * Mathf.InverseLerp(20f, 2f, Vector3.Distance(lastNearest.Position, Player.Position)))
+                     && RollPerSecond(0.50f * Mathf.InverseLerp(20f, 2f, Vector3.Distance(lastNearest.Position, Player.Position)), Time.fixedDeltaTime))
                     {
                         lastNearest.Steering?.LookToPoint(Player.Position);
                         if (DebugInfo != null)
@@ -892,27 +905,37 @@ namespace ThatsLit
             }
         }
 
+        private static bool RollPerSecond(float pPerSec, float dt)
+        {
+            if (pPerSec <= 0f || dt <= 0f) return false;
+            if (pPerSec >= 1f) return true;
+            float pTick = 1f - Mathf.Pow(1f - pPerSec, dt);
+            return UnityEngine.Random.value < pTick;
+        }
 
         IEnumerator MakeBotPeekSide (BotOwner bot)
         {
-            if (bot == null || bot.IsDead) yield break;
+            if (bot == null || bot.IsDead || !bot.isActiveAndEnabled) yield break;
             Vector3 lookDirection = bot.LookDirection;
             Vector3 dir = lookDirection.RotateAroundPivot(Vector3.up, Quaternion.Euler(0f, UnityEngine.Random.Range(-180f, 180f), 0f));
             bot.Steering?.LookToDirection(dir);
             yield return PeekWaits[UnityEngine.Random.Range(0, PeekWaits.Length)];
-            if (bot == null || bot.IsDead) yield break;
+            if (bot == null || bot.IsDead || !bot.isActiveAndEnabled) yield break;
+            var goal = bot.Memory?.GoalEnemy;
+            if (goal != null && (goal.IsVisible || (goal.HaveSeen && Time.time - goal.TimeLastSeenReal < 5f))) yield break;
             bot.Steering?.LookToMovingDirection();
         }
 
         private float UpdateOverheadHaxCastRating(Vector3 bodyPos, float currentRating)
         {
+            float step = Mathf.Min(Time.deltaTime * 60f, 3f);
             if (OverheadHaxCast(bodyPos, out var haxHit))
             {
-                currentRating += Time.timeScale * (Mathf.InverseLerp(10f, 1f, haxHit.distance) - 0.01f);
+                currentRating += step * (Mathf.InverseLerp(10f, 1f, haxHit.distance) - 0.01f);
             }
             else
             {
-                currentRating -= Time.timeScale * 1.75f;
+                currentRating -= step * 1.75f;
             }
             return Mathf.Clamp(currentRating, 0f, 10f);
         }
@@ -956,7 +979,8 @@ namespace ThatsLit
                 if (gameworld.ScoreCalculator != null && PlayerLitScoreProfile.hasAnyPixelSample)
                 {
                     PlayerLitScoreProfile.HasScore = true;
-                    ThatsLitAPI.InvokePlayerBrightnessScoreCalculated(this, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
+                    if (PlayerLitScoreProfile.lastScoreCalculatedFrame == Time.frameCount)
+                        ThatsLitAPI.InvokePlayerBrightnessScoreCalculated(this, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
                 }
                 else
                 {
@@ -1066,72 +1090,65 @@ namespace ThatsLit
             }
         }
 
-        static readonly int IgnoreRaycastLayer = LayerMask.NameToLayer("Ignore Raycast");
+        const int RaycastHitBufferSize = 32;
+        static readonly RaycastHit[] _raycastHitBuffer = new RaycastHit[RaycastHitBufferSize];
         readonly Dictionary<int, bool> _glassColliderCache = new Dictionary<int, bool>(64);
-        GameObject[] glassObjects = new GameObject[10];
-        int[] glassLayers = new int[10];
-        float[] glassDistances = new float[10];
+
+        private bool IsGlassCollider(Collider hitCollider)
+        {
+            if (hitCollider == null || hitCollider is TerrainCollider) return false;
+            int colliderId = hitCollider.GetInstanceID();
+            if (!_glassColliderCache.TryGetValue(colliderId, out bool isGlass))
+            {
+                hitCollider.TryGetComponent<BallisticCollider>(out var c);
+                if (c == null) c = hitCollider.transform?.parent?.GetComponent<BallisticCollider>();
+                isGlass = c != null && (c.TypeOfMaterial == MaterialType.Glass || c.TypeOfMaterial == MaterialType.GlassShattered);
+                if (_glassColliderCache.Count > 2048) _glassColliderCache.Clear();
+                _glassColliderCache[colliderId] = isGlass;
+            }
+            return isGlass;
+        }
+
         private bool RaycastIgnoreGlass(Ray ray, float distance, LayerMask mask, out RaycastHit hit, out RaycastHit lastPenetrated, int depth = 0, int maxDepth = 10)
         {
             hit = default;
             lastPenetrated = default;
-            int count = 0;
-            RaycastHit first = default;
-            if (glassObjects.Length < maxDepth)
+            if (distance <= 0f) return false;
+
+            int hitCount = Physics.RaycastNonAlloc(ray, _raycastHitBuffer, distance, mask);
+            if (hitCount == 0) return false;
+
+            RaycastHit[] hits = _raycastHitBuffer;
+            if (hitCount == _raycastHitBuffer.Length)
             {
-                Array.Resize(ref glassObjects, maxDepth);
-                Array.Resize(ref glassLayers, maxDepth);
-                Array.Resize(ref glassDistances, maxDepth);
+                // RaycastNonAlloc returns hits in arbitrary order and truncates at buffer length,
+                // so a closer non-glass hit may have been omitted. Fall back to RaycastAll only on saturation.
+                hits = Physics.RaycastAll(ray, distance, mask);
+                hitCount = hits.Length;
+                if (hitCount == 0) return false;
             }
-            try
+
+            bool found = false;
+            float bestDistance = float.PositiveInfinity;
+            RaycastHit bestHit = default;
+            for (int i = 0; i < hitCount; i++)
             {
-                for (; distance >= 0f && depth < maxDepth; depth++)
+                var current = hits[i];
+                if (current.distance >= bestDistance) continue;
+                if (!IsGlassCollider(current.collider))
                 {
-                    if (!Physics.Raycast(ray, out var current, distance, mask)) break;
-                    bool isGlass = false;
-                    var hitCollider = current.collider;
-                    if (hitCollider != null && !(hitCollider is TerrainCollider))
-                    {
-                        int colliderId = hitCollider.GetInstanceID();
-                        if (!_glassColliderCache.TryGetValue(colliderId, out isGlass))
-                        {
-                            hitCollider.TryGetComponent<BallisticCollider>(out var c);
-                            if (c == null) c = hitCollider.transform?.parent?.GetComponent<BallisticCollider>();
-                            isGlass = c != null && (c.TypeOfMaterial == MaterialType.Glass || c.TypeOfMaterial == MaterialType.GlassShattered);
-                            if (_glassColliderCache.Count > 2048) _glassColliderCache.Clear();
-                            _glassColliderCache[colliderId] = isGlass;
-                        }
-                    }
-                    if (!isGlass)
-                    {
-                        hit = count == 0 ? current : first;
-                        float totalDistance = current.distance;
-                        for (int i = count - 1; i >= 0; i--) totalDistance = glassDistances[i] + totalDistance;
-                        hit.distance = totalDistance;
-                        return true;
-                    }
-                    if (count == 0) first = current;
-                    var obj = current.collider.gameObject;
-                    glassObjects[count] = obj;
-                    glassLayers[count] = obj.layer;
-                    glassDistances[count++] = current.distance + 0.1f;
-                    obj.layer = IgnoreRaycastLayer;
-                    float advance = current.distance + 0.1f;
-                    distance -= advance;
-                    ray.origin = current.point + ray.direction.normalized * 0.1f;
-                }
-                hit = first;
-                if (count > 0) hit.distance = first.distance + 0.1f;
-                return false;
-            }
-            finally
-            {
-                for (int i = count - 1; i >= 0; i--)
-                {
-                    if (glassObjects[i]) glassObjects[i].layer = glassLayers[i];
-                    glassObjects[i] = null;
+                    bestDistance = current.distance;
+                    bestHit = current;
+                    found = true;
                 }
             }
+
+            if (found)
+            {
+                hit = bestHit;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -1350,7 +1367,7 @@ namespace ThatsLit
             ThatsLitPlugin.swGUI.MaybeResume();
             try
             {
-                if (PlayerLitScoreProfile == null)
+                if (PlayerLitScoreProfile == null && (!ThatsLitPlugin.EnabledLighting.Value || gameworld?.ScoreCalculator == null))
                 {
                     if (Time.time - setupTime < 30f && !ThatsLitPlugin.HideMapTip.Value)
                         GUILayout.Label("  [That's Lit] Brightness module is disabled in configs or not supported on this map.", style);
@@ -1457,7 +1474,7 @@ namespace ThatsLit
                 DebugInfo.lowLightPixelsRatioSample = (PlayerLitScoreProfile.frame0.RatioLowPixels + PlayerLitScoreProfile.frame1.RatioLowPixels + PlayerLitScoreProfile.frame2.RatioLowPixels + PlayerLitScoreProfile.frame3.RatioLowPixels + PlayerLitScoreProfile.frame4.RatioLowPixels + PlayerLitScoreProfile.frame5.RatioLowPixels) / 6f;
                 DebugInfo.darkPixelsRatioSample = (PlayerLitScoreProfile.frame0.RatioDarkPixels + PlayerLitScoreProfile.frame1.RatioDarkPixels + PlayerLitScoreProfile.frame2.RatioDarkPixels + PlayerLitScoreProfile.frame3.RatioDarkPixels + PlayerLitScoreProfile.frame4.RatioDarkPixels + PlayerLitScoreProfile.frame5.RatioDarkPixels) / 6f;
             }
-            if (_refreshDebugGui || infoCache == null) infoCache = $"  PIXELS: {DebugInfo.shinePixelsRatioSample * 100:000}% - {DebugInfo.highLightPixelsRatioSample * 100:000}% - {DebugInfo.highMidLightPixelsRatioSample * 100:000}% - { DebugInfo.midLightPixelsRatioSample * 100:000}% - {DebugInfo.midLowLightPixelsRatioSample * 100:000}% - {DebugInfo.lowLightPixelsRatioSample * 100:000}% | {DebugInfo.darkPixelsRatioSample * 100:000}% (AVG Sample)\n  AvgLum: {PlayerLitScoreProfile.frame0.avgLum:0.000}  AvgLumMF: {PlayerLitScoreProfile.frame0.avgLumMultiFrames:0.000} / {gameworld?.ScoreCalculator?.GetMinAmbianceLum():0.000} ~ {gameworld?.ScoreCalculator?.GetMaxAmbianceLum():0.000} ({gameworld?.ScoreCalculator?.GetAmbianceLumRange():0.000})\n   Sun: {gameworld?.ScoreCalculator?.sunLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxSunlightScore():0.000}, Moon: {gameworld?.ScoreCalculator?.moonLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxMoonlightScore():0.000}\n  SCORE : {DebugInfo.scoreRawBase:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw0:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw1:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw2:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw3:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw4:＋0.00;－0.00;+0.00} (SAMPLE)";            
+            if (_refreshDebugGui || infoCache == null) infoCache = $"  PIXELS: {DebugInfo.shinePixelsRatioSample * 100:000}% - {DebugInfo.highLightPixelsRatioSample * 100:000}% - {DebugInfo.highMidLightPixelsRatioSample * 100:000}% - { DebugInfo.midLightPixelsRatioSample * 100:000}% - {DebugInfo.midLowLightPixelsRatioSample * 100:000}% - {DebugInfo.lowLightPixelsRatioSample * 100:000}% | {DebugInfo.darkPixelsRatioSample * 100:000}% (AVG Sample)\n  AvgLum: {PlayerLitScoreProfile.frame0.avgLum:0.000}  AvgLumMF: {PlayerLitScoreProfile.frame0.avgLumMultiFrames:0.000} / {gameworld?.ScoreCalculator?.GetMinAmbianceLum():0.000} ~ {gameworld?.ScoreCalculator?.GetMaxAmbianceLum():0.000} ({gameworld?.ScoreCalculator?.GetAmbianceLumRange():0.000})\n   Sun: {PlayerLitScoreProfile.sunLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxSunlightScore():0.000}, Moon: {PlayerLitScoreProfile.moonLightScore:0.000}/{gameworld?.ScoreCalculator?.GetMaxMoonlightScore():0.000}\n  SCORE : {DebugInfo.scoreRawBase:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw0:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw1:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw2:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw3:＋0.00;－0.00;+0.00} -> {DebugInfo.scoreRaw4:＋0.00;－0.00;+0.00} (SAMPLE)";            
             GUILayout.Label(infoCache, style);
 
             Utility.GUILayoutDrawAsymetricMeter((int)(PlayerLitScoreProfile.frame0.score / 0.0999f), false, style);
