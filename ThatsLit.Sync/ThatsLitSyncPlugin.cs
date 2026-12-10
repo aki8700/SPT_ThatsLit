@@ -375,13 +375,45 @@ namespace ThatsLit.Sync
             for (int i = 0; i < stalePeers.Count; i++)
             {
                 var peer = stalePeers[i];
-                if (peerStates.TryGetValue(peer, out var state) && state.HasBoundNetId)
-                {
-                    if (netIdToPeer.TryGetValue(state.BoundNetId, out var owner) && ReferenceEquals(owner, peer))
-                        netIdToPeer.Remove(state.BoundNetId);
-                }
+                peerStates.TryGetValue(peer, out var state);
                 peerStates.Remove(peer);
+                CleanupDisconnectedPeer(peer, state);
             }
+        }
+
+        private void CleanupDisconnectedPeer(NetPeer peer, PeerSyncState state)
+        {
+            var peerPlayer = peer?.Player;
+            bool hasNetId = false;
+            int disconnectedNetId = 0;
+            if (peerPlayer != null)
+            {
+                disconnectedNetId = peerPlayer.NetId;
+                hasNetId = true;
+            }
+            else if (state != null && state.HasBoundNetId)
+            {
+                disconnectedNetId = state.BoundNetId;
+                hasNetId = true;
+            }
+
+            if (!hasNetId)
+                return;
+
+            if (netIdToPeer.TryGetValue(disconnectedNetId, out var currentPeer))
+            {
+                if (!ReferenceEquals(currentPeer, peer))
+                    return;
+                netIdToPeer.Remove(disconnectedNetId);
+            }
+
+            ActivePlayers.TryGetValue(disconnectedNetId, out var trackedPlayer);
+            ActivePlayers.Remove(disconnectedNetId);
+            activeThatsLitPlayers.Remove(disconnectedNetId);
+            Player resetTarget = peerPlayer != null
+                ? (Player)peerPlayer
+                : (trackedPlayer != null ? trackedPlayer : state?.CachedPlayer);
+            ResetProxyPlayerState(resetTarget);
         }
 
         private void ResetTerrainSendState()
@@ -491,32 +523,7 @@ namespace ThatsLit.Sync
             {
                 peerStates.TryGetValue(peer, out var state);
                 peerStates.Remove(peer);
-
-                var peerPlayer = peer.Player;
-                bool hasNetId = false;
-                int disconnectedNetId = 0;
-                if (peerPlayer != null)
-                {
-                    disconnectedNetId = peerPlayer.NetId;
-                    hasNetId = true;
-                }
-                else if (state != null && state.HasBoundNetId)
-                {
-                    disconnectedNetId = state.BoundNetId;
-                    hasNetId = true;
-                }
-
-                bool ownedByOtherActivePeer = netIdToPeer.TryGetValue(disconnectedNetId, out var currentPeer) && !ReferenceEquals(currentPeer, peer);
-                if (hasNetId && !ownedByOtherActivePeer)
-                {
-                    if (ReferenceEquals(currentPeer, peer))
-                        netIdToPeer.Remove(disconnectedNetId);
-                    ActivePlayers.TryGetValue(disconnectedNetId, out var trackedPlayer);
-                    ActivePlayers.Remove(disconnectedNetId);
-                    activeThatsLitPlayers.Remove(disconnectedNetId);
-                    Player resetTarget = peerPlayer != null ? (Player)peerPlayer : trackedPlayer;
-                    ResetProxyPlayerState(resetTarget);
-                }
+                CleanupDisconnectedPeer(peer, state);
             }
 
             PruneDestroyedActivePlayers();
