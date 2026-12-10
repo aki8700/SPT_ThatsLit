@@ -36,7 +36,6 @@ namespace ThatsLit
             float now = Time.time;
             PruneSingleIdThrottlersIfNeeded(now);
             if (now < _nextPlayerScanTime) return;
-            if (!ThatsLitPlayer.CanLoad()) return;
             _nextPlayerScanTime = now + PlayerScanInterval;
             var players = GameWorld?.AllAlivePlayersList;
             if (players == null || AllThatsLitPlayers == null) return;
@@ -87,8 +86,6 @@ namespace ThatsLit
             AllThatsLitPlayers.Add(player, tlp);
             tlp.Player = player;
             ThatsLitAPI.InvokeBeforePlayerSetup(tlp);
-            if (ThatsLitPlugin.DebugProxy.Value)
-                ThatsLitAPI.ToggleBrightnessProxyDirect(tlp, true);
             tlp.Setup(this);
             if (player == GameWorld?.MainPlayer) MainThatsLitPlayer = tlp;
         }
@@ -442,9 +439,11 @@ namespace ThatsLit
                 else foliageScore += 0.1f;
 
                 if (foliageLength == 0) continue;
+                float horizSqrDis = 0f;
                 if (singleSample)
                 {
-                    if (hasBest && sqrDis >= bestSqrDis) continue;
+                    horizSqrDis = bodyToFoliage.x * bodyToFoliage.x + bodyToFoliage.z * bodyToFoliage.z;
+                    if (hasBest && horizSqrDis >= bestSqrDis) continue;
                 }
                 else if (validCount >= foliageLength)
                 {
@@ -458,7 +457,7 @@ namespace ThatsLit
 
                 if (singleSample)
                 {
-                    bestSqrDis = sqrDis;
+                    bestSqrDis = horizSqrDis;
                     hasBest = true;
                     foliageArr[0] = new FoliageInfo(fname, new Vector2(bodyToFoliage.x, bodyToFoliage.z), 0f);
                     validCount = 1;
@@ -1206,7 +1205,10 @@ namespace ThatsLit
                 return;
 
             if (player.HasValidSample && (position - player.LastCheckedPos).sqrMagnitude < 0.01f)
+            {
+                player.LastCheckedTime = Time.time;
                 return;
+            }
 
             if (Time.time < player.NextInitRetryTime)
                 return;
