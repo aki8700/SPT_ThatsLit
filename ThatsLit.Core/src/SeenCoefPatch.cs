@@ -185,11 +185,19 @@ namespace ThatsLit
                 float distRepeated = Mathf.Max((float)(lookSettings?.DIST_REPEATED_SEEN ?? 1.0), 1e-4f);
                 var sinceSeenFactorSqr = Mathf.Clamp01(sinceSeen / secRepeated);
                 var sinceSeenFactorSqrSlow = Mathf.Clamp01(sinceSeen / (secRepeated * 2f));
-                var seenPosDeltaFactorSqr = Mathf.Clamp01((float)(lastSeenPosDelta / distRepeated / 4f));
-                seenPosDeltaFactorSqr = Mathf.Lerp(seenPosDeltaFactorSqr, 0, Mathf.InverseLerp(45f, 0f, visionAngleDeltaToLast));
                 sinceSeenFactorSqr = sinceSeenFactorSqr * sinceSeenFactorSqr;
                 sinceSeenFactorSqrSlow = sinceSeenFactorSqrSlow * sinceSeenFactorSqrSlow;
-                seenPosDeltaFactorSqr = seenPosDeltaFactorSqr * seenPosDeltaFactorSqr;
+                float seenPosDeltaFactorSqr;
+                if (__instance.HaveSeen)
+                {
+                    seenPosDeltaFactorSqr = Mathf.Clamp01((float)(lastSeenPosDelta / distRepeated / 4f));
+                    seenPosDeltaFactorSqr = Mathf.Lerp(seenPosDeltaFactorSqr, 0, Mathf.InverseLerp(45f, 0f, visionAngleDeltaToLast));
+                    seenPosDeltaFactorSqr = seenPosDeltaFactorSqr * seenPosDeltaFactorSqr;
+                }
+                else
+                {
+                    seenPosDeltaFactorSqr = 1f;
+                }
 
                 float notSeenRecentAndNear = Mathf.Clamp01(seenPosDeltaFactorSqr + sinceSeenFactorSqrSlow) + sinceSeenFactorSqr / 3f;
 
@@ -260,6 +268,11 @@ namespace ThatsLit
                                 inNVGView = true;
                         }
                     }
+                }
+
+                if (inThermalView && eftPlayer.ActiveHealthController?.HasStimulatorBuff(EStimulatorBuffType.BodyTemperature) == true)
+                {
+                    inThermalView = false;
                 }
 
                 if (disFactor > 0)
@@ -395,8 +408,6 @@ namespace ThatsLit
                 else if (inThermalView)
                 {
                     score = factor = 0.7f;
-                    if (eftPlayer.ActiveHealthController?.HasStimulatorBuff(EStimulatorBuffType.BodyTemperature) == true)
-                        score = factor = 0f;
                 }
                 else
                 {
@@ -429,11 +440,12 @@ namespace ThatsLit
 
                     if (inNVGView) // IR lights are not accounted in the score, process the score for each bot here
                     {
-                        float compensation = 0;
-                        if (player.LightAndLaserState.IRLight)          compensation = Mathf.Clamp(0.4f - score, 0, 2) * player.LightAndLaserState.deviceStateCache.irLight;
-                        else if (player.LightAndLaserState.IRLaser)     compensation = Mathf.Clamp(0.2f - score, 0, 2) * player.LightAndLaserState.deviceStateCache.irLaser;
-                        else if (player.LightAndLaserState.IRLightSub)  compensation = Mathf.Clamp(0f - score, 0, 2) * player.LightAndLaserState.deviceStateCacheSub.irLight;
-                        else if (player.LightAndLaserState.IRLaserSub)  compensation = Mathf.Clamp(0f - score, 0, 2) * player.LightAndLaserState.deviceStateCacheSub.irLaser;
+                        float compensation = 0f;
+                        var lightState = player.LightAndLaserState;
+                        if (lightState.IRLight)     compensation = Mathf.Max(compensation, Mathf.Clamp(0.4f - score, 0, 2) * lightState.deviceStateCache.irLight);
+                        if (lightState.IRLaser)     compensation = Mathf.Max(compensation, Mathf.Clamp(0.2f - score, 0, 2) * lightState.deviceStateCache.irLaser);
+                        if (lightState.IRLightSub)  compensation = Mathf.Max(compensation, Mathf.Clamp(0f - score, 0, 2) * lightState.deviceStateCacheSub.irLight);
+                        if (lightState.IRLaserSub)  compensation = Mathf.Max(compensation, Mathf.Clamp(0f - score, 0, 2) * lightState.deviceStateCacheSub.irLaser);
                         score += compensation * Mathf.InverseLerp(0f, -1f, score);
                     }
 
@@ -919,7 +931,8 @@ namespace ThatsLit
                 // Probably to guarantee the continuance of the bot attention
                 // However this includes situations that the player has moved at least a bit and the bot is running/facing side/away
                 // This part, in a very conservative way, tries to randomly delay the reaction
-                if (lookSettings != null
+                if (__instance.HaveSeen
+                    && lookSettings != null
                     && sinceSeen < lookSettings.SEC_REPEATED_SEEN
                     && lastSeenPosDeltaSqr < lookSettings.DIST_SQRT_REPEATED_SEEN
                     && seenSec < 0.5f)

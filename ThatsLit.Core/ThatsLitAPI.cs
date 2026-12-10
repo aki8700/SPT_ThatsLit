@@ -126,13 +126,26 @@ namespace ThatsLit
             return tlp.PlayerLitScoreProfile?.IsProxy ?? false;
         }
 
+        private static string FormatProxyPlayerName(ThatsLitPlayer player)
+        {
+            var p = player?.Player;
+            if (p == null) return "unknown";
+            string nickname = p.Profile?.Nickname;
+            if (!string.IsNullOrEmpty(nickname)) return nickname;
+            return p.ProfileId ?? p.name ?? "unknown";
+        }
+
         public static void ToggleBrightnessProxyDirect (ThatsLitPlayer player, bool toggle)
         {
             if (player == null) return;
             if (!toggle && player.PlayerLitScoreProfile == null)
             {
                 if (player.IsBrightnessProxyRequested)
+                {
                     player.ToggleBrightnessProxy(false);
+                    if (ThatsLitPlugin.DebugProxy?.Value == true)
+                        Logger.LogInfo($"[That's Lit] Proxy brightness disabled for {FormatProxyPlayerName(player)}");
+                }
                 return;
             }
             if (player.PlayerLitScoreProfile == null)
@@ -140,6 +153,8 @@ namespace ThatsLit
             if (player.PlayerLitScoreProfile.IsProxy == toggle && player.IsBrightnessProxyRequested == toggle)
                 return;
             player.ToggleBrightnessProxy(toggle);
+            if (ThatsLitPlugin.DebugProxy?.Value == true)
+                Logger.LogInfo($"[That's Lit] Proxy brightness {(toggle ? "enabled" : "disabled")} for {FormatProxyPlayerName(player)}");
         }
 
         public static void ToggleBrightnessProxy (Player player, bool toggle)
@@ -160,6 +175,8 @@ namespace ThatsLit
             profile.lastProxyUpdateTime = float.NegativeInfinity;
             profile.frame0 = default;
             profile.litScoreFactor = 0f;
+            if (ThatsLitPlugin.DebugProxy?.Value == true)
+                Logger.LogInfo($"[That's Lit] Proxy brightness reset for {FormatProxyPlayerName(player)}");
         }
 
         public static void ResetProxyBrightnessScore (Player player)
@@ -183,6 +200,8 @@ namespace ThatsLit
             profile.frame0.ambienceScore = Mathf.Clamp(ambienceScore, -2f, 2f);
             profile.HasScore = true;
             profile.lastProxyUpdateTime = Time.time;
+            if (ThatsLitPlugin.DebugProxy?.Value == true)
+                Logger.LogInfo($"[That's Lit] Proxy brightness update ({FormatProxyPlayerName(player)}): score={profile.frame0.multiFrameLitScore:0.000}, amb={profile.frame0.ambienceScore:0.000}");
         }
         public static bool TrySetProxyBrightnessStateDirect(ThatsLitPlayer player, float score, float ambienceScore, float litScoreFactor, float baseAmbienceScore)
         {
@@ -200,6 +219,8 @@ namespace ThatsLit
             profile.frame0.baseAmbienceScore = Mathf.Clamp(baseAmbienceScore, -2f, 2f);
             profile.litScoreFactor = Mathf.Clamp01(litScoreFactor);
             profile.lastProxyUpdateTime = Time.time;
+            if (ThatsLitPlugin.DebugProxy?.Value == true)
+                Logger.LogInfo($"[That's Lit] Proxy brightness update ({FormatProxyPlayerName(player)}): score={profile.frame0.multiFrameLitScore:0.000}, amb={profile.frame0.ambienceScore:0.000}, litFactor={profile.litScoreFactor:0.000}, baseAmb={profile.frame0.baseAmbienceScore:0.000}");
             return true;
         }
         public static Action<Player> OnBeforePlayerSetup;

@@ -18,6 +18,7 @@ namespace ThatsLit
 {
     public class ScoreCalculator
     {
+        private const float CachedSampleReevalInterval = 0.1f;
         readonly int RESOLUTION = 32 * ThatsLitPlugin.ResLevel.Value;
         public ScoreCalculator()
         {
@@ -79,6 +80,10 @@ namespace ThatsLit
             {
                 return player.frame0.multiFrameLitScore;
             }
+            float sampleDt = (isFirstSample || float.IsNegativeInfinity(player.lastSampleTime))
+                ? Time.deltaTime
+                : Mathf.Clamp(Time.time - player.lastSampleTime, 0f, 0.5f);
+            player.lastSampleTime = Time.time;
             if (!isFirstSample)
             {
                 player.frame5 = player.frame4;
@@ -102,7 +107,7 @@ namespace ThatsLit
             else
             {
                 thisFrame.avgLumMultiFrames = (thisFrame.avgLum + player.frame1.avgLum + player.frame2.avgLum + player.frame3.avgLum + player.frame4.avgLum + player.frame5.avgLum) / 6f;
-                player.UpdateLumTrackers(thisFrame.avgLumMultiFrames);
+                player.UpdateLumTrackers(thisFrame.avgLumMultiFrames, sampleDt);
             }
             
             float insideTime = Time.time - player.Player.lastOutside;
@@ -137,8 +142,10 @@ namespace ThatsLit
             float insideCoef2to9s = Mathf.InverseLerp(2f, 9f, insideTime); // 0 ~ 2 sec => 0%, 9 sec => 100%
             var locCloudiness = Mathf.Lerp(cloud, 1.3f, bunkerTimeFactor); // So it's always considered "cloudy" in bunker
             ambienceScore += Mathf.Clamp01((locCloudiness - 1f) / -2f) * NonCloudinessBaseAmbienceScoreImpact; // Weather offset
-            moonLightScore = CalculateMoonLight(player, locationId, time, locCloudiness);
-            sunLightScore = CalculateSunLight(player, locationId, time, locCloudiness);
+            float moonLightScore = CalculateMoonLight(player, locationId, time, locCloudiness);
+            float sunLightScore = CalculateSunLight(player, locationId, time, locCloudiness);
+            player.moonLightScore = moonLightScore;
+            player.sunLightScore = sunLightScore;
             ambienceScore += (moonLightScore + sunLightScore) * Mathf.Clamp01(1f - ambienceShadowFactor - insideCoef2to9s * IndoorAmbienceCutoff * ambienceShadowFactor);
             
             // =====
@@ -165,9 +172,9 @@ namespace ThatsLit
                 surroundingDetailsScaling *= Mathf.InverseLerp(-0.1f, MinBaseAmbienceScore, ambienceScore);
                 surroundingDetailsScaling *= NightTerrainImpactScale; // max 0.2
                 if (surroundingDetailsScaling > player.detailBonusSmooth)
-                    player.detailBonusSmooth = Mathf.Lerp(player.detailBonusSmooth, surroundingDetailsScaling, Time.deltaTime * 2.2f);
+                    player.detailBonusSmooth = Mathf.Lerp(player.detailBonusSmooth, surroundingDetailsScaling, Mathf.Clamp01(sampleDt * 2.2f));
                 else if (surroundingDetailsScaling < player.detailBonusSmooth)
-                    player.detailBonusSmooth = Mathf.Lerp(player.detailBonusSmooth, surroundingDetailsScaling, Time.deltaTime * 6f);
+                    player.detailBonusSmooth = Mathf.Lerp(player.detailBonusSmooth, surroundingDetailsScaling, Mathf.Clamp01(sampleDt * 6f));
 
                 float winterScale = gameWorld.IsWinter ? 0.5f : 1f; // Debuff from winter environment without mutating smoothed state
                 ambienceScore -= player.detailBonusSmooth * winterScale * outside1s;
@@ -241,11 +248,12 @@ namespace ThatsLit
             if (player.Player.LightAndLaserState.AnyVisible)
             {
                 expectedFinalScore = lumScore + ambienceScore;
-                if (player.Player.LightAndLaserState.VisibleLight)          compensation = Mathf.Clamp(0.4f - expectedFinalScore, 0, 2) * player.Player.LightAndLaserState.deviceStateCache.light;
-                else if (player.Player.LightAndLaserState.VisibleLaser)     compensation = Mathf.Clamp(0.2f - expectedFinalScore, 0, 2) * player.Player.LightAndLaserState.deviceStateCache.laser;
-                else if (player.Player.LightAndLaserState.VisibleLightSub)  compensation = Mathf.Clamp(0f - expectedFinalScore, 0, 2) * player.Player.LightAndLaserState.deviceStateCacheSub.light;
-                else if (player.Player.LightAndLaserState.VisibleLaserSub)  compensation = Mathf.Clamp(0f - expectedFinalScore, 0, 2) * player.Player.LightAndLaserState.deviceStateCacheSub.laser;
-                else compensation = 0;
+                var lightState = player.Player.LightAndLaserState;
+                compensation = 0f;
+                if (lightState.VisibleLight)     compensation = Mathf.Max(compensation, Mathf.Clamp(0.4f - expectedFinalScore, 0, 2) * lightState.deviceStateCache.light);
+                if (lightState.VisibleLaser)     compensation = Mathf.Max(compensation, Mathf.Clamp(0.2f - expectedFinalScore, 0, 2) * lightState.deviceStateCache.laser);
+                if (lightState.VisibleLightSub)  compensation = Mathf.Max(compensation, Mathf.Clamp(0f - expectedFinalScore, 0, 2) * lightState.deviceStateCacheSub.light);
+                if (lightState.VisibleLaserSub)  compensation = Mathf.Max(compensation, Mathf.Clamp(0f - expectedFinalScore, 0, 2) * lightState.deviceStateCacheSub.laser);
                 lumScore += compensation * (lowAmbienceScoreFactor + 0.1f);
             }
 
@@ -283,14 +291,10 @@ namespace ThatsLit
                 player.frame0 = thisFrame;
             }
 
+            player.lastScoreCalculatedFrame = Time.frameCount;
             return thisFrame.multiFrameLitScore;
 
         }
-
-        /// <summary>
-        /// The percentage of score provided by observed brightness (from 3d lightings)
-        /// </summary>
-        internal float sunLightScore, moonLightScore;
 
         protected virtual float FinalTransformScore (float score)
         {
@@ -420,11 +424,17 @@ namespace ThatsLit
             // otherwise report false so callers do not push an all-zero frame into frame0..5.
             if (!player.hasPendingCount)
             {
-                if (player.useCachedPixelsOnSkip)
+                if (player.useCachedPixelsOnSkip && player.hasAnyPixelSample)
                 {
-                    int start = (player.cachedReadAngleIndex + 1) % 6;
-                    if (start < 0) start += 6;
-                    for (int k = 0; k < 6; k++)
+                    float elapsed = Time.time - player.lastSampleTime;
+                    if (elapsed >= 0f && elapsed < CachedSampleReevalInterval)
+                        return false;
+
+                    int lastIdx = (uint)player.cachedReadAngleIndex < 6u ? player.cachedReadAngleIndex : 0;
+                    int start = (lastIdx + 1) % 6;
+                    // k < 5 intentionally excludes lastIdx so a single valid cached angle
+                    // never replays itself and floods frame0..5 after InvalidateAngleCache().
+                    for (int k = 0; k < 5; k++)
                     {
                         int idx = (start + k) % 6;
                         var sample = player.cachedAngleSamples[idx];
@@ -441,7 +451,6 @@ namespace ThatsLit
                             lum = sample.lum;
                             lumNonDark = sample.lumNonDark;
                             player.cachedReadAngleIndex = idx;
-                            player.hasAnyPixelSample = true;
                             return true;
                         }
                     }
@@ -779,6 +788,19 @@ namespace ThatsLit
             internal float lastOverheadCheckTime;
             internal bool cachedIsOverhead;
             internal bool cachedIsParking;
+            private int cachedParkingLabelPct = -1;
+            private string cachedParkingLabel;
+
+            internal string GetParkingLabel()
+            {
+                int pct = Mathf.RoundToInt(parkingBlend * 100f);
+                if (pct != cachedParkingLabelPct || cachedParkingLabel == null)
+                {
+                    cachedParkingLabelPct = pct;
+                    cachedParkingLabel = $"  Parking: {pct / 100f:0.00}";
+                }
+                return cachedParkingLabel;
+            }
 
             internal void UpdateParkingBlend(bool inParking, float deltaTime)
             {
@@ -947,7 +969,7 @@ namespace ThatsLit
                 player.ScoreCalcData = new Data();
             Data data = player.ScoreCalcData as Data;
             base.OnGUI(player, layout);
-            if (data != null && data.ParkingTransitionFactor > 0f) GUILayout.Label($"  Parking: { data.ParkingTransitionFactor }");
+            if (data != null && data.ParkingTransitionFactor > 0f) GUILayout.Label(data.GetParkingLabel());
         }
     }
     public class ShorelineScoreCalculator : ScoreCalculator

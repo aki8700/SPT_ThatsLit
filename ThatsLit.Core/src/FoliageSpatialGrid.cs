@@ -256,7 +256,16 @@ namespace ThatsLit
             }
 
             if (entriesList.Count == 0)
-                return null;
+            {
+                return new FoliageSpatialGrid(
+                    mask,
+                    Array.Empty<BroadphaseEntry>(),
+                    Array.Empty<CellBucket>(),
+                    Array.Empty<int>(),
+                    Array.Empty<int>(),
+                    0,
+                    worldMinX, worldMaxX, worldMinY, worldMaxY, worldMinZ, worldMaxZ);
+            }
 
             int uniqueCells = cellKeys.Count;
             int tableSize = 16;

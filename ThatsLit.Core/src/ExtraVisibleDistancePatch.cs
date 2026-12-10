@@ -6,6 +6,7 @@ using UnityEngine;
 using Comfort.Common;
 using System.Collections.Generic;
 using EFT.InventoryLogic;
+using EFT.HealthSystem;
 using System;
 using EFT;
 
@@ -130,6 +131,11 @@ namespace ThatsLit
                         else if (scope?.nightVision != null)
                             nvgActive = true;
                     }
+                }
+
+                if (thermalActive && player.Player?.ActiveHealthController?.HasStimulatorBuff(EStimulatorBuffType.BodyTemperature) == true)
+                {
+                    thermalActive = false;
                 }
 
                 // Compensate from the effective (SAIN-scaled) distance, not the raw LookSensor distance: otherwise SAIN's scaling

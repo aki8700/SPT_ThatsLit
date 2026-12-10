@@ -111,7 +111,7 @@ namespace ThatsLit
             return Mathf.InverseLerp(6f, 20f, time);
         }
 
-        static string lastLogged;
+        static readonly HashSet<string> loggedUnknownDetails = new HashSet<string>(StringComparer.Ordinal);
         internal static DetailKind ClassifyDetailName(string name)
         {
             if (name == null) return DetailKind.Unknown;
@@ -143,12 +143,11 @@ namespace ThatsLit
         internal static void LogUnknownDetail(DetailKind kind, string name, int num)
         {
             if (kind != DetailKind.Unknown || name == null || num == 0 || !ThatsLitPlugin.DebugInfo.Value) return;
-            if (Time.frameCount % 47 == 0 && name != lastLogged)
+            if (loggedUnknownDetails.Count < 128 && loggedUnknownDetails.Add(name))
             {
                 string message = string.Format("That's Lit: Missing terrain detail: {0}", name);
                 SafeWarningNotification(message);
                 Logger.LogWarning(message);
-                lastLogged = name;
             }
         }
         internal static void CalculateDetailScore(DetailKind kind, int num, out float prone, out float crouch)
@@ -349,14 +348,11 @@ namespace ThatsLit
                     var weapon = (Weapon)collection;
                     CollectDevicesInSlots(weapon.Slots, snap, ref result, nextDepth);
                     CollectDevicesInGrids(weapon.Grids, snap, ref result, nextDepth);
-                    CollectDevicesInSlots(weapon.Chambers, snap, ref result, nextDepth);
                     break;
                 }
                 case ContainerLayout.Magazine:
-                    CollectDevicesInStackSlot(((Magazine)collection).Cartridges, snap, ref result, nextDepth);
-                    break;
                 case ContainerLayout.AmmoBox:
-                    CollectDevicesInStackSlot(((AmmoBox)collection).Cartridges, snap, ref result, nextDepth);
+                    // Ammo stacks cannot carry shining devices; skip Cartridges traversal.
                     break;
                 default:
                     var containers = collection.Containers;
@@ -393,23 +389,6 @@ namespace ThatsLit
                 if (collection == null) continue;
                 // Grid.Items == ItemCollection.Keys; struct enumerator, same order
                 foreach (Item child in collection.Keys)
-                    CollectDevices(child, snap, ref result, depth);
-            }
-        }
-
-        static void CollectDevicesInStackSlot(EFT.InventoryLogic.StackSlot stackSlot, ThatsLitCompat.CompatSnapshot snap, ref ThatsLitCompat.DeviceMode result, int depth)
-        {
-            if (depth > MaxContainerDepth) return;
-            var items = stackSlot?.Items;
-            if (items == null) return;
-            if (items is List<Item> list)
-            {
-                for (int i = 0; i < list.Count; i++)
-                    CollectDevices(list[i], snap, ref result, depth);
-            }
-            else
-            {
-                foreach (Item child in items)
                     CollectDevices(child, snap, ref result, depth);
             }
         }

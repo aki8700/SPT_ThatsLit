@@ -195,6 +195,7 @@ namespace ThatsLit.Patches.Vision
             public float visionDeviation;
         }
 
+        // SAIN does not currently patch EnemyInfo.SetVisible; keep "me.sol.sain" and Priority.Low for compatibility.
         [HarmonyAfter("me.sol.sain")]
         [HarmonyPriority(Priority.Low)]
         [PatchPrefix]
@@ -386,6 +387,7 @@ namespace ThatsLit.Patches.Vision
         }
 
         // CalcGoalForBot could change the goalEnemy to the player in SetVisible()
+        // SAIN does not currently patch EnemyInfo.SetVisible; keep "me.sol.sain" and Priority.Low for compatibility.
         [PatchPostfix]
         [HarmonyAfter("me.sol.sain")]
         [HarmonyPriority(Priority.Low)]
@@ -457,7 +459,8 @@ namespace ThatsLit.Patches.Vision
         }
 
         [PatchPostfix]
-        [HarmonyAfter("me.sol.sain")]
+        // SAIN's patches are SPT ModulePatches whose Harmony id is the patch class name, so "me.sol.sain" alone never matched.
+        [HarmonyAfter("me.sol.sain", "AimTimePatch")]
         [HarmonyPriority(Priority.Low)]
         public static void PatchPostfix(BotAimingData __instance)
         {
