@@ -12,12 +12,15 @@ namespace ThatsLit
         // True once frame0 holds a real score: sampled locally, or received for a proxy.
         internal bool HasScore;
         internal bool hasAnyPixelSample;
+        internal float lastSampleTime = float.NegativeInfinity;
+        internal int lastScoreCalculatedFrame = -1;
         internal float lastProxyUpdateTime = float.NegativeInfinity;
         internal bool HasFreshScore(float maxAge = 10f) => HasScore && (!IsProxy || (Time.time - lastProxyUpdateTime <= maxAge));
         internal float lum3s, lum1s, lum10s;
         public FrameStats frame0, frame1, frame2, frame3, frame4, frame5;
         internal float detailBonusSmooth;
         internal float litScoreFactor;
+        internal float sunLightScore, moonLightScore;
         public ThatsLitPlayer Player { get; }
         public CountPixelsJob PixelCountingJob { get; set; }
         public JobHandle CountingJobHandle { get; set; }
@@ -28,11 +31,11 @@ namespace ThatsLit
             Player = player;
         }
 
-        internal void UpdateLumTrackers (float avgLumMultiFrames)
+        internal void UpdateLumTrackers (float avgLumMultiFrames, float dt)
         {
-            lum1s = Mathf.Lerp(lum1s, avgLumMultiFrames, Time.deltaTime);
-            lum3s = Mathf.Lerp(lum3s, avgLumMultiFrames, Time.deltaTime / 3f);
-            lum10s = Mathf.Lerp(lum10s, avgLumMultiFrames, Time.deltaTime / 10f);
+            lum1s = Mathf.Lerp(lum1s, avgLumMultiFrames, Mathf.Clamp01(dt));
+            lum3s = Mathf.Lerp(lum3s, avgLumMultiFrames, Mathf.Clamp01(dt / 3f));
+            lum10s = Mathf.Lerp(lum10s, avgLumMultiFrames, Mathf.Clamp01(dt / 10f));
         }
 
         internal float FindHighestAvgLumRecentFrame(bool includeThis, float thisframe)
@@ -156,6 +159,8 @@ namespace ThatsLit
             CountingJobHandle.Complete();
             hasPendingCount = false;
             hasAnyPixelSample = false;
+            lastSampleTime = float.NegativeInfinity;
+            lastScoreCalculatedFrame = -1;
             ClearCachedAngleSamples();
             if (persistentCounted.IsCreated) persistentCounted.Dispose();
             if (persistentLum.IsCreated) persistentLum.Dispose();

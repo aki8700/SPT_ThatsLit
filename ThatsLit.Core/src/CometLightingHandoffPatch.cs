@@ -84,36 +84,69 @@ namespace ThatsLit
             return target;
         }
 
-        [PatchPrefix]
-        public static bool PatchPrefix(object __0)
+        public struct HandoffState
         {
-            if (__0 == null)
-                return true;
+            public bool active;
+            public bool blockDelaying;
+            public bool blockFastening;
+            public float before;
+        }
+
+        [PatchPrefix]
+        public static void PatchPrefix(object __0, ref float __1, ref HandoffState __state)
+        {
+            __state = default;
+            if (__0 == null || float.IsNaN(__1) || float.IsInfinity(__1))
+                return;
 
             if (ThatsLitPlugin.EnabledMod?.Value != true || ThatsLitPlugin.EnabledLighting?.Value != true)
-                return true;
+                return;
 
             var getter = Volatile.Read(ref enemyInfoOf);
             if (getter == null)
-                return true;
+                return;
 
             var info = getter(__0);
             if (info == null || info.Person == null || info.Person.IsAI)
-                return true;
+                return;
 
             bool delaysDarkness = ThatsLitPlugin.DarknessImpactScaleOffset != null
                 && ThatsLitPlugin.FinalImpactScaleDelaying != null
                 && ThatsLitPlugin.DarknessImpactScale > 0f
                 && ThatsLitPlugin.FinalImpactScaleDelaying.Value > 0f;
-            bool speedsBrightness = !delaysDarkness
-                && ThatsLitPlugin.BrightnessImpactScaleOffset != null
+            bool speedsBrightness = ThatsLitPlugin.BrightnessImpactScaleOffset != null
                 && ThatsLitPlugin.FinalImpactScaleFastening != null
                 && ThatsLitPlugin.BrightnessImpactScale > 0f
                 && ThatsLitPlugin.FinalImpactScaleFastening.Value > 0f;
             if (!delaysDarkness && !speedsBrightness)
-                return true;
+                return;
 
-            return !SeenCoefPatch.AppliesBrightness(info);
+            if (!SeenCoefPatch.AppliesBrightness(info))
+                return;
+
+            __state = new HandoffState
+            {
+                active = true,
+                blockDelaying = delaysDarkness,
+                blockFastening = speedsBrightness,
+                before = __1,
+            };
+        }
+
+        [PatchPostfix]
+        public static void PatchPostfix(ref float __1, HandoffState __state)
+        {
+            if (!__state.active || float.IsNaN(__1) || float.IsInfinity(__1))
+                return;
+
+            // SAIN divides native acquisition speed by this modifier:
+            // larger value (__1 > before) => slower sight (darkness/delaying),
+            // smaller value (__1 < before) => faster sight (brightness/fastening).
+            if ((__state.blockDelaying && __1 > __state.before)
+                || (__state.blockFastening && __1 < __state.before))
+            {
+                __1 = __state.before;
+            }
         }
     }
 }
