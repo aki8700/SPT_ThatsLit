@@ -12,6 +12,7 @@ namespace ThatsLit
         public int RecentDetailCount5x5 { get; internal set; }
         public float LastCheckedTime { get; internal set; } = float.NegativeInfinity;
         public Vector3 LastCheckedPos { get; internal set; }
+        public float LastSampledTime { get; internal set; } = float.NegativeInfinity;
         internal int DetailTypeStride;
         internal float NextInitRetryTime;
         /// <summary>

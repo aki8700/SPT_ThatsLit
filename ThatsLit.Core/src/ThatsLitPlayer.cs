@@ -59,6 +59,7 @@ namespace ThatsLit
         internal PlayerLitScoreProfile PlayerLitScoreProfile { get; set;}
         internal Vector3 lastShotVector;
         internal float lastShotTime;
+        float lastBrightnessScoreNotificationTime = float.NegativeInfinity;
         internal static readonly LayerMask ambienceRaycastMask = (1 << LayerMask.NameToLayer("Terrain")) | (1 << LayerMask.NameToLayer("HighPolyCollider")) | (1 << LayerMask.NameToLayer("Grass")) | (1 << LayerMask.NameToLayer("Foliage"));
         // CheckEffectDelegate (reflection + CreateDelegate on Player.ActiveHealthController) was removed:
         // Fika ObservedPlayer has no ActiveHealthController, which made CreateDelegate throw ArgumentException.
@@ -154,47 +155,59 @@ namespace ThatsLit
 
             bool wasActive = opticCamera.gameObject.activeSelf;
             opticCamera.gameObject.SetActive(false);
+            Camera newPrefab = null;
             try
             {
-                prefab = GameObject.Instantiate<Camera>(opticCamera);
-            }
-            finally
-            {
-                opticCamera.gameObject.SetActive(wasActive);
-            }
-            prefab.gameObject.name = "That's Lit Camera (Prefab)";
-            prefab.enabled = false;
-            prefab.targetTexture = null;
-            UnityEngine.Object.DontDestroyOnLoad(prefab.gameObject);
-            foreach (var c in prefab.gameObject.GetComponents<MonoBehaviour>())
-            switch (c) {
-                case VolumetricLightRenderer volumetricLightRenderer:
-                    if (wantVolumetric) volumetricLightRenderer.IsOptic = false;
-                    else
-                    {
-                        volumetricLightRenderer.enabled = false;
+                try
+                {
+                    newPrefab = GameObject.Instantiate<Camera>(opticCamera);
+                }
+                finally
+                {
+                    opticCamera.gameObject.SetActive(wasActive);
+                }
+
+                newPrefab.gameObject.name = "That's Lit Camera (Prefab)";
+                newPrefab.enabled = false;
+                newPrefab.targetTexture = null;
+                UnityEngine.Object.DontDestroyOnLoad(newPrefab.gameObject);
+                foreach (var c in newPrefab.gameObject.GetComponents<MonoBehaviour>())
+                switch (c) {
+                    case VolumetricLightRenderer volumetricLightRenderer:
+                        if (wantVolumetric) volumetricLightRenderer.IsOptic = false;
+                        else
+                        {
+                            volumetricLightRenderer.enabled = false;
+                            MonoBehaviour.Destroy(c);
+                        }
+                        break;
+                    case AreaLightManager areaLightManager:
                         MonoBehaviour.Destroy(c);
-                    }
-                    break;
-                case AreaLightManager areaLightManager:
-                    MonoBehaviour.Destroy(c);
-                    break;
-                default:
-                    MonoBehaviour.Destroy(c);
-                    break;
+                        break;
+                    default:
+                        MonoBehaviour.Destroy(c);
+                        break;
+                }
+                newPrefab.clearFlags = CameraClearFlags.SolidColor;
+                newPrefab.backgroundColor = new Color (0, 0, 0, 0);
+
+                newPrefab.nearClipPlane = 0.001f;
+                newPrefab.farClipPlane = 3.5f;
+
+                newPrefab.cullingMask = LayersMaskController.PlayerMask;
+                newPrefab.fieldOfView = 44;
+                newPrefab.useOcclusionCulling = false;
+                newPrefab.allowMSAA = false;
+                newPrefab.allowDynamicResolution = false;
             }
-            prefab.clearFlags = CameraClearFlags.SolidColor;
-            prefab.backgroundColor = new Color (0, 0, 0, 0);
+            catch
+            {
+                if (newPrefab != null)
+                    UnityEngine.Object.Destroy(newPrefab.gameObject);
+                throw;
+            }
 
-            prefab.nearClipPlane = 0.001f;
-            prefab.farClipPlane = 3.5f;
-
-            prefab.cullingMask = LayersMaskController.PlayerMask;
-            prefab.fieldOfView = 44;
-            prefab.useOcclusionCulling = false;
-            prefab.allowMSAA = false;
-            prefab.allowDynamicResolution = false;
-
+            prefab = newPrefab;
             prefabVolumetricLightRenderer = wantVolumetric;
             prefabCreatedFrame = Time.frameCount;
             Logger.LogInfo($"[That's Lit] Camera prefab created at frame {prefabCreatedFrame}.");
@@ -472,7 +485,9 @@ namespace ThatsLit
                     if (TerrainDetails != null
                     && !TerrainDetails.IsProxy
                     && Time.time >= TerrainDetails.NextInitRetryTime
-                    && Time.time > TerrainDetails.LastCheckedTime + 0.41f)
+                    && (Time.time > TerrainDetails.LastCheckedTime + 0.41f
+                        || ((bodyPos - TerrainDetails.LastCheckedPos).sqrMagnitude >= 0.01f
+                            && Time.time > TerrainDetails.LastSampledTime + 0.41f)))
                     {
                         gameworld.CheckTerrainDetails(bodyPos, TerrainDetails);
                         if (gameworld.terrainDetailsUnavailable && !IsTerrainProxyRequested) TerrainDetails = null;
@@ -1009,8 +1024,12 @@ namespace ThatsLit
                 if (gameworld.ScoreCalculator != null && PlayerLitScoreProfile.hasAnyPixelSample)
                 {
                     PlayerLitScoreProfile.HasScore = true;
-                    if (PlayerLitScoreProfile.lastScoreCalculatedFrame == Time.frameCount)
+                    if (PlayerLitScoreProfile.lastScoreCalculatedFrame == Time.frameCount
+                        || Time.time > lastBrightnessScoreNotificationTime + 0.5f)
+                    {
                         ThatsLitAPI.InvokePlayerBrightnessScoreCalculated(this, PlayerLitScoreProfile.frame0.multiFrameLitScore, PlayerLitScoreProfile.frame0.ambienceScore);
+                        lastBrightnessScoreNotificationTime = Time.time;
+                    }
                 }
                 else
                 {
