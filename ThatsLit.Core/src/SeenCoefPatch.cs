@@ -146,7 +146,7 @@ namespace ThatsLit
                 float pSpeedFactor = pVelSqr <= 1f ? 0f : (pVelSqr >= 25f ? 1f : (Mathf.Sqrt(pVelSqr) - 1f) * 0.25f);
 
                 var caution = ((owner.Id % 10) + 10) % 10; // 0 -> HIGH, 1 -> HIGH-MID, 2,3,4 -> MID, 5,6,7,8,9 -> LOW
-                float sinceSeen = now - personalLastSeenTime;
+                float sinceSeen = __instance.HaveSeen ? Mathf.Max(0f, now - personalLastSeenTime) : 1e6f;
                 float lastSeenPosDeltaSqr = (playerPos - enemyLastPosReal).sqrMagnitude;
                 float lastSeenPosDelta = lastSeenPosDeltaSqr > 0f ? Mathf.Sqrt(lastSeenPosDeltaSqr) : 0f;
 
@@ -465,7 +465,8 @@ namespace ThatsLit
                         debugInfo.lastCalcTo0 = seenSec;
                         debugInfo.lastFactor1 = factor;
                     }
-                    debugInfo.nearestCaution = caution;
+                    if (nearestAI)
+                        debugInfo.nearestCaution = caution;
                 }
 
                 float foliageImpactScale = ThatsLitPlugin.FoliageImpactScale.Value;

@@ -93,22 +93,22 @@ namespace ThatsLit
         }
 
         [PatchPrefix]
-        public static void PatchPrefix(object __0, ref float __1, ref HandoffState __state)
+        public static bool PatchPrefix(object __0, ref float __1, ref HandoffState __state)
         {
             __state = default;
             if (__0 == null || float.IsNaN(__1) || float.IsInfinity(__1))
-                return;
+                return true;
 
             if (ThatsLitPlugin.EnabledMod?.Value != true || ThatsLitPlugin.EnabledLighting?.Value != true)
-                return;
+                return true;
 
             var getter = Volatile.Read(ref enemyInfoOf);
             if (getter == null)
-                return;
+                return true;
 
             var info = getter(__0);
             if (info == null || info.Person == null || info.Person.IsAI)
-                return;
+                return true;
 
             bool delaysDarkness = ThatsLitPlugin.DarknessImpactScaleOffset != null
                 && ThatsLitPlugin.FinalImpactScaleDelaying != null
@@ -119,10 +119,16 @@ namespace ThatsLit
                 && ThatsLitPlugin.BrightnessImpactScale > 0f
                 && ThatsLitPlugin.FinalImpactScaleFastening.Value > 0f;
             if (!delaysDarkness && !speedsBrightness)
-                return;
+                return true;
 
             if (!SeenCoefPatch.AppliesBrightness(info))
-                return;
+                return true;
+
+            if (delaysDarkness && speedsBrightness)
+            {
+                __state = default;
+                return false;
+            }
 
             __state = new HandoffState
             {
@@ -131,13 +137,20 @@ namespace ThatsLit
                 blockFastening = speedsBrightness,
                 before = __1,
             };
+            return true;
         }
 
         [PatchPostfix]
         public static void PatchPostfix(ref float __1, HandoffState __state)
         {
-            if (!__state.active || float.IsNaN(__1) || float.IsInfinity(__1))
+            if (!__state.active)
                 return;
+
+            if (float.IsNaN(__1) || float.IsInfinity(__1))
+            {
+                __1 = __state.before;
+                return;
+            }
 
             // SAIN divides native acquisition speed by this modifier:
             // larger value (__1 > before) => slower sight (darkness/delaying),
