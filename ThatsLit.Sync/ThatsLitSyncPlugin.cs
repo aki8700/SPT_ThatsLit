@@ -414,7 +414,8 @@ namespace ThatsLit.Sync
 
             ActivePlayers.TryGetValue(disconnectedNetId, out var trackedPlayer);
             Player expectedPlayer = peerPlayer != null ? (Player)peerPlayer : state?.CachedPlayer;
-            bool trackedBelongsToPeer = trackedPlayer == null || expectedPlayer == null || ReferenceEquals(trackedPlayer, expectedPlayer);
+            // ReferenceEquals: a destroyed Player compares == null, but it still identifies whose entry this is.
+            bool trackedBelongsToPeer = ReferenceEquals(trackedPlayer, null) || ReferenceEquals(expectedPlayer, null) || ReferenceEquals(trackedPlayer, expectedPlayer);
             if (trackedBelongsToPeer)
             {
                 ActivePlayers.Remove(disconnectedNetId);

@@ -214,7 +214,7 @@ namespace ThatsLit
                 EnableStreets                 = Config.Bind(category, "Streets", true, "Enable darkness/brightness on the map. This config is used on raid start.");
                 EnableGroundZero              = Config.Bind(category, "Ground Zero", true, "Enable darkness/brightness on the map. This config is used on raid start.");
                 // EnableLab                  = Config.Bind(category, "Lab", false, "Enable darkness/brightness on the map.");
-                VolumetricLightRenderer       = Config.Bind(category, "Observe Volumetric Lights", true, "Let Brightness Module react to volumetric lights. Disable this if it causes issues. Requires a game restart to take effect.");
+                VolumetricLightRenderer       = Config.Bind(category, "Observe Volumetric Lights", true, "Let Brightness Module react to volumetric lights. Disable this if it causes issues. Takes effect on the next raid.");
 
                 category = "3. Encountering Patch";
                 EnabledEncountering = Config.Bind(category,

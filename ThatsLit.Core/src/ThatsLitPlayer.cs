@@ -154,8 +154,14 @@ namespace ThatsLit
 
             bool wasActive = opticCamera.gameObject.activeSelf;
             opticCamera.gameObject.SetActive(false);
-            prefab = GameObject.Instantiate<Camera>(opticCamera);
-            opticCamera.gameObject.SetActive(wasActive);
+            try
+            {
+                prefab = GameObject.Instantiate<Camera>(opticCamera);
+            }
+            finally
+            {
+                opticCamera.gameObject.SetActive(wasActive);
+            }
             prefab.gameObject.name = "That's Lit Camera (Prefab)";
             prefab.enabled = false;
             prefab.targetTexture = null;
@@ -193,6 +199,14 @@ namespace ThatsLit
             prefabCreatedFrame = Time.frameCount;
             Logger.LogInfo($"[That's Lit] Camera prefab created at frame {prefabCreatedFrame}.");
             return false; // wait for next frame so destroyed components are removed
+        }
+
+        // The prefab survives scene loads (DontDestroyOnLoad); drop it at raid end so the next raid clones its own optic camera.
+        internal static void DestroyCameraPrefab ()
+        {
+            if (prefab != null) UnityEngine.Object.Destroy(prefab.gameObject);
+            prefab = null;
+            prefabCreatedFrame = -1;
         }
 
         internal void Setup (ThatsLitGameworld gameworld)
@@ -473,6 +487,10 @@ namespace ThatsLit
                                 terrainScoreHintRegular = Utility.GetPoseWeightedRegularTerrainScore(pf, score);
                             }
                         }
+                        else
+                        {
+                            terrainScoreHintProne = terrainScoreHintRegular = 0f;
+                        }
                     }
                 }
                 finally
@@ -751,7 +769,7 @@ namespace ThatsLit
 
                     ray = new Ray(ambiencePartPos, ambienceDir);
 
-                    var casted1 = RaycastIgnoreGlass(ray, 2000, ambienceRaycastMask, out var highPolyHit, out var lastPenetrated); // Anything high poly that is not glass
+                    var casted1 = RaycastIgnoreGlass(ray, 2000, ambienceRaycastMask, out var highPolyHit); // Anything high poly that is not glass
 
                     // if (Time.frameCount % 213 == 0)
                     //     EFT.UI.ConsoleScreen.Log($"---");
@@ -845,8 +863,8 @@ namespace ThatsLit
                      && lastNearest.Mover.IsMoving == true && nearestBotPlayer.IsSprintEnabled == false
                     //  && lastNearest.Steering.SteeringMode == EBotSteering.ToMovingDirection
                      && Vector3.Distance(Player.Position, lastNearest.Position) < 5f
-                     && RollPerSecond(
-                         Mathf.Min(0.95f, Mathf.Clamp01(0.6f * Mathf.InverseLerp(15f, 5f, Time.time - nearestBotGoalEnemy.TimeLastSeenReal) + 0.5f * Mathf.InverseLerp(7.5f, 1f, Vector3.Distance(Player.Position, nearestBotGoalEnemy.EnemyLastPositionReal)))),
+                     && RollPerTickAt50Hz(
+                         0.6f * Mathf.InverseLerp(15f, 5f, Time.time - nearestBotGoalEnemy.TimeLastSeenReal) + 0.5f * Mathf.InverseLerp(7.5f, 1f, Vector3.Distance(Player.Position, nearestBotGoalEnemy.EnemyLastPositionReal)),
                          Time.fixedDeltaTime))
                     {
                         lastNearest.Steering.LookToPoint(Player.Position);
@@ -864,7 +882,7 @@ namespace ThatsLit
                      && lastNearest.Mover.IsMoving == true && !nearestBotPlayer.IsSprintEnabled
                      && Time.time - lastOutside > 1f
                      && Time.time - throttler.lastForceLook > 1f
-                     && RollPerSecond(0.35f * Mathf.InverseLerp(5f, 1f, nearestBotGoalEnemy.Distance), Time.fixedDeltaTime))
+                     && RollPerTickAt50Hz(0.05f * Mathf.InverseLerp(5f, 1f, nearestBotGoalEnemy.Distance), Time.fixedDeltaTime))
                     {
                         lastNearest.Steering?.LookToPoint(Player.Position);
                         if (DebugInfo != null)
@@ -898,7 +916,7 @@ namespace ThatsLit
                      && Vector3.Angle(lastNearest.LookDirection, flashLightHit.normal) > 90f
                      && Vector3.Angle(lastNearest.LookDirection, flashLightHit.point - botHeadPos) < 90f
                      && Vector3.Angle(lastNearest.LookDirection, Player.Position - botHeadPos) > 30f
-                     && RollPerSecond(0.50f * Mathf.InverseLerp(20f, 2f, Vector3.Distance(lastNearest.Position, Player.Position)), Time.fixedDeltaTime))
+                     && RollPerTickAt50Hz(0.05f * Mathf.InverseLerp(20f, 2f, Vector3.Distance(lastNearest.Position, Player.Position)), Time.fixedDeltaTime))
                     {
                         lastNearest.Steering?.LookToPoint(Player.Position);
                         if (DebugInfo != null)
@@ -916,12 +934,13 @@ namespace ThatsLit
             }
         }
 
-        private static bool RollPerSecond(float pPerSec, float dt)
+        // The original look chances were rolled once per 50 Hz physics tick (0.05 per tick is ~92% per second).
+        // Scale by dt so that per-second rate holds at any physics rate.
+        private static bool RollPerTickAt50Hz(float pTick, float dt)
         {
-            if (pPerSec <= 0f || dt <= 0f) return false;
-            if (pPerSec >= 1f) return true;
-            float pTick = 1f - Mathf.Pow(1f - pPerSec, dt);
-            return UnityEngine.Random.value < pTick;
+            if (pTick <= 0f || dt <= 0f) return false;
+            if (pTick >= 1f) return true;
+            return UnityEngine.Random.value < 1f - Mathf.Pow(1f - pTick, dt * 50f);
         }
 
         IEnumerator MakeBotPeekSide (BotOwner bot)
@@ -1065,7 +1084,7 @@ namespace ThatsLit
             Vector3 cast = overheadCastDirs[Time.frameCount % 24];
 
             var ray = new Ray(from, cast);
-            return RaycastIgnoreGlass(ray, 30, ambienceRaycastMask, out hit, out var lp);
+            return RaycastIgnoreGlass(ray, 30, ambienceRaycastMask, out hit);
         }
 
         private bool SurroundingCast (Vector3 from, out RaycastHit hit)
@@ -1120,11 +1139,17 @@ namespace ThatsLit
             return isGlass;
         }
 
-        private bool RaycastIgnoreGlass(Ray ray, float distance, LayerMask mask, out RaycastHit hit, out RaycastHit lastPenetrated, int depth = 0, int maxDepth = 10)
+        private bool RaycastIgnoreGlass(Ray ray, float distance, LayerMask mask, out RaycastHit hit)
         {
             hit = default;
-            lastPenetrated = default;
             if (distance <= 0f) return false;
+
+            if (!Physics.Raycast(ray, out var firstHit, distance, mask)) return false;
+            if (!IsGlassCollider(firstHit.collider))
+            {
+                hit = firstHit;
+                return true;
+            }
 
             int hitCount = Physics.RaycastNonAlloc(ray, _raycastHitBuffer, distance, mask);
             if (hitCount == 0) return false;

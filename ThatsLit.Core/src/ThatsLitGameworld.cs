@@ -91,6 +91,7 @@ namespace ThatsLit
         }
         private void OnDestroy()
         {
+            ThatsLitPlayer.DestroyCameraPrefab();
             try
             {
                 if (AllThatsLitPlayers != null)
