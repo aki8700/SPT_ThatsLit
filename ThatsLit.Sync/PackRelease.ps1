@@ -17,7 +17,8 @@ if ($csprojVersion -ne $version) {
 }
 
 if (Test-Path -LiteralPath $notifierPath -PathType Leaf) {
-    $notifierVersion = (Get-Content -LiteralPath $notifierPath -Raw).Trim()
+    $notifierRaw = Get-Content -LiteralPath $notifierPath -Raw
+    $notifierVersion = if ($null -ne $notifierRaw) { $notifierRaw.Trim() } else { "" }
     if ($notifierVersion -ne $version) {
         throw "Version mismatch: ThatsLitSyncPlugin.cs is '$version' but .update_notifier is '$notifierVersion'."
     }

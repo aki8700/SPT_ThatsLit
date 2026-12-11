@@ -68,6 +68,7 @@ namespace ThatsLit
         internal BotOwner lastNearest;
         ThatsLitGameworld gameworld;
         static Camera prefab;
+        private static bool prefabVolumetricLightRenderer;
         int cameraThrottleFrequency = 1;
         int _camAngleIndex;
         int _renderedAngleIndex;
@@ -137,6 +138,14 @@ namespace ThatsLit
         {
             if (Application.isBatchMode) return false;
 
+            bool wantVolumetric = ThatsLitPlugin.VolumetricLightRenderer.Value;
+            if (prefab != null && prefabVolumetricLightRenderer != wantVolumetric)
+            {
+                UnityEngine.Object.Destroy(prefab.gameObject);
+                prefab = null;
+                prefabCreatedFrame = -1;
+            }
+
             // Wait one frame after cloning so MonoBehaviour.Destroy(c) completes before instantiating per-player cameras.
             if (prefab != null) return Time.frameCount > prefabCreatedFrame;
 
@@ -154,7 +163,7 @@ namespace ThatsLit
             foreach (var c in prefab.gameObject.GetComponents<MonoBehaviour>())
             switch (c) {
                 case VolumetricLightRenderer volumetricLightRenderer:
-                    if (ThatsLitPlugin.VolumetricLightRenderer.Value) volumetricLightRenderer.IsOptic = false;
+                    if (wantVolumetric) volumetricLightRenderer.IsOptic = false;
                     else
                     {
                         volumetricLightRenderer.enabled = false;
@@ -180,6 +189,7 @@ namespace ThatsLit
             prefab.allowMSAA = false;
             prefab.allowDynamicResolution = false;
 
+            prefabVolumetricLightRenderer = wantVolumetric;
             prefabCreatedFrame = Time.frameCount;
             Logger.LogInfo($"[That's Lit] Camera prefab created at frame {prefabCreatedFrame}.");
             return false; // wait for next frame so destroyed components are removed
@@ -447,11 +457,12 @@ namespace ThatsLit
 
                     if (TerrainDetails != null
                     && !TerrainDetails.IsProxy
+                    && Time.time >= TerrainDetails.NextInitRetryTime
                     && Time.time > TerrainDetails.LastCheckedTime + 0.41f)
                     {
                         gameworld.CheckTerrainDetails(bodyPos, TerrainDetails);
                         if (gameworld.terrainDetailsUnavailable && !IsTerrainProxyRequested) TerrainDetails = null;
-                        if (TerrainDetails != null)
+                        if (TerrainDetails != null && TerrainDetails.HasValidSample)
                         {
                             ThatsLitAPI.InvokePlayerSurroundingTerrainSampled(this);
                             if (ThatsLitPlugin.TerrainInfo.Value)
@@ -835,7 +846,7 @@ namespace ThatsLit
                     //  && lastNearest.Steering.SteeringMode == EBotSteering.ToMovingDirection
                      && Vector3.Distance(Player.Position, lastNearest.Position) < 5f
                      && RollPerSecond(
-                         Mathf.Clamp01(0.6f * Mathf.InverseLerp(15f, 5f, Time.time - nearestBotGoalEnemy.TimeLastSeenReal) + 0.5f * Mathf.InverseLerp(7.5f, 1f, Vector3.Distance(Player.Position, nearestBotGoalEnemy.EnemyLastPositionReal))),
+                         Mathf.Min(0.95f, Mathf.Clamp01(0.6f * Mathf.InverseLerp(15f, 5f, Time.time - nearestBotGoalEnemy.TimeLastSeenReal) + 0.5f * Mathf.InverseLerp(7.5f, 1f, Vector3.Distance(Player.Position, nearestBotGoalEnemy.EnemyLastPositionReal)))),
                          Time.fixedDeltaTime))
                     {
                         lastNearest.Steering.LookToPoint(Player.Position);
@@ -1252,6 +1263,7 @@ namespace ThatsLit
             }
             if (rt) { rt.Release(); UnityEngine.Object.Destroy(rt); rt = null; }
             if (slowRT) { UnityEngine.Object.Destroy(slowRT); slowRT = null; }
+            if (gameworld != null && ReferenceEquals(gameworld.MainThatsLitPlayer, this)) gameworld.MainThatsLitPlayer = null;
             if (gameworld?.AllThatsLitPlayers != null && !ReferenceEquals(Player, null)) gameworld.AllThatsLitPlayers.Remove(Player);
         }
         float litFactorSample, ambScoreSample;

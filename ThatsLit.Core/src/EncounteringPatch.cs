@@ -175,7 +175,7 @@ namespace ThatsLit.Patches.Vision
                 if (NextAimingDelayRef != null && NextAimingDelayRef(bad) >= minDelay)
                     return;
                 aim.SetNextAimingDelay(minDelay);
-                if (ThatsLitPlugin.SAINLoaded)
+                if (ThatsLitPlugin.SAINLoaded && SainAimingDelayResetPatch.IsEnabled)
                     MarkDelayedAiming(bad);
                 return;
             }
@@ -449,6 +449,7 @@ namespace ThatsLit.Patches.Vision
     internal class SainAimingDelayResetPatch : ModulePatch
     {
         internal static bool CanEnable => EncounteringPatch.NextAimingDelayRef != null;
+        internal static bool IsEnabled { get; set; }
 
         private static readonly AccessTools.FieldRef<BotAimingData, float> _nextAimingDelayRef
             = EncounteringPatch.NextAimingDelayRef;

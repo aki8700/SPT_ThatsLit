@@ -416,9 +416,14 @@ namespace ThatsLit
                 try
                 {
                     if (SainAimingDelayResetPatch.CanEnable)
+                    {
                         new SainAimingDelayResetPatch().Enable();
+                        SainAimingDelayResetPatch.IsEnabled = true;
+                    }
                     else
+                    {
                         Logger.LogWarning("SAIN detected, but its aiming delay reset hook was not found.");
+                    }
                 }
                 catch (Exception ex)
                 {

@@ -39,7 +39,7 @@ namespace ThatsLit.Sync
 
     [BepInPlugin("bastudio.thatslit.sync", ModName, ModVersion)]
     [BepInDependency(SPTGUID, SPTVersion)]
-    [BepInDependency("bastudio.thatslit", "1.416.1")]
+    [BepInDependency("bastudio.thatslit", ModVersion)]
     [BepInDependency("com.fika.core", "2.4.0")]
     [BepInDependency("com.fika.headless", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInProcess(EscapeFromTarkov)]
@@ -282,6 +282,7 @@ namespace ThatsLit.Sync
                 }
                 for (int i = 0; i < staleGuiPlayers.Count; i++)
                     guiLabelCache.Remove(staleGuiPlayers[i]);
+                staleGuiPlayers.Clear();
             }
         }
 
@@ -319,6 +320,9 @@ namespace ThatsLit.Sync
             guiLabelCache.Clear();
             peerStates.Clear();
             netIdToPeer.Clear();
+            stalePeers.Clear();
+            seenGuiPlayers.Clear();
+            staleGuiPlayers.Clear();
             warnedScoreVersionMismatch = false;
             warnedTerrainVersionMismatch = false;
             lastSent = float.NegativeInfinity;
@@ -379,6 +383,7 @@ namespace ThatsLit.Sync
                 peerStates.Remove(peer);
                 CleanupDisconnectedPeer(peer, state);
             }
+            stalePeers.Clear();
         }
 
         private void CleanupDisconnectedPeer(NetPeer peer, PeerSyncState state)
@@ -408,11 +413,16 @@ namespace ThatsLit.Sync
             }
 
             ActivePlayers.TryGetValue(disconnectedNetId, out var trackedPlayer);
-            ActivePlayers.Remove(disconnectedNetId);
-            activeThatsLitPlayers.Remove(disconnectedNetId);
-            Player resetTarget = peerPlayer != null
-                ? (Player)peerPlayer
-                : (trackedPlayer != null ? trackedPlayer : state?.CachedPlayer);
+            Player expectedPlayer = peerPlayer != null ? (Player)peerPlayer : state?.CachedPlayer;
+            bool trackedBelongsToPeer = trackedPlayer == null || expectedPlayer == null || ReferenceEquals(trackedPlayer, expectedPlayer);
+            if (trackedBelongsToPeer)
+            {
+                ActivePlayers.Remove(disconnectedNetId);
+                activeThatsLitPlayers.Remove(disconnectedNetId);
+            }
+            Player resetTarget = expectedPlayer != null
+                ? expectedPlayer
+                : (trackedBelongsToPeer ? trackedPlayer : null);
             ResetProxyPlayerState(resetTarget);
         }
 
@@ -512,6 +522,7 @@ namespace ThatsLit.Sync
             networkManager = null;
             peerStates.Clear();
             netIdToPeer.Clear();
+            stalePeers.Clear();
             lastSent = float.NegativeInfinity;
             ResetTerrainSendState();
         }

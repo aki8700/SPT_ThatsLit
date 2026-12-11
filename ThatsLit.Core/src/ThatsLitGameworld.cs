@@ -137,7 +137,7 @@ namespace ThatsLit
                 ThatsLitAPI.InvokeGameWorldDestroyed();
         }
         public GameWorld GameWorld => Singleton<GameWorld>.Instance;
-        public ThatsLitPlayer MainThatsLitPlayer { get; private set; }
+        public ThatsLitPlayer MainThatsLitPlayer { get; internal set; }
         public Dictionary<IPlayer, ThatsLitPlayer> AllThatsLitPlayers { get; private set; }
         public ScoreCalculator ScoreCalculator { get; internal set; }
         public RaidSettings activeRaidSettings;
@@ -1211,12 +1211,17 @@ namespace ThatsLit
             }
 
             if (Time.time < player.NextInitRetryTime)
+            {
+                player.LastCheckedTime = Time.time;
                 return;
+            }
 
             if (!HasActiveDetailManager())
             {
                 if (player.HasValidSample)
                     ClearTerrainDetailSample(player, position, markValidSample: false);
+                else
+                    player.LastCheckedTime = Time.time;
                 player.NextInitRetryTime = Time.time + 0.5f;
                 return;
             }
@@ -1251,6 +1256,8 @@ namespace ThatsLit
                 {
                     if (player.HasValidSample)
                         ClearTerrainDetailSample(player, position, markValidSample: false);
+                    else
+                        player.LastCheckedTime = Time.time;
                     player.NextInitRetryTime = Time.time + 0.5f;
                     return;
                 }

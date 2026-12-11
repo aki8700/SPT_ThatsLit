@@ -261,7 +261,18 @@ namespace ThatsLit
                 if (subDirs != null)
                 {
                     for (int i = 0; i < subDirs.Length; i++)
+                    {
+                        try
+                        {
+                            if ((File.GetAttributes(subDirs[i]) & FileAttributes.ReparsePoint) != 0)
+                                continue;
+                        }
+                        catch (Exception)
+                        {
+                            continue;
+                        }
                         dirs.Push(subDirs[i]);
+                    }
                 }
             }
         }

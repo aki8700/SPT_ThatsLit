@@ -132,7 +132,9 @@ namespace ThatsLit
             if (p == null) return "unknown";
             string nickname = p.Profile?.Nickname;
             if (!string.IsNullOrEmpty(nickname)) return nickname;
-            return p.ProfileId ?? p.name ?? "unknown";
+            if (!string.IsNullOrEmpty(p.ProfileId)) return p.ProfileId;
+            if (!string.IsNullOrEmpty(p.name)) return p.name;
+            return "unknown";
         }
 
         public static void ToggleBrightnessProxyDirect (ThatsLitPlayer player, bool toggle)
