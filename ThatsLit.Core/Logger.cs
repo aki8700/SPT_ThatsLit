@@ -17,7 +17,7 @@ namespace ThatsLit
 
         private static void Log(LogLevel level, object data)
         {
-            LastLogData = data;
+            LastLogData = data?.ToString() ?? string.Empty;
             LogSource.Value.Log(level, data ?? string.Empty);
         }
 
