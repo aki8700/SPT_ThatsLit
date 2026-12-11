@@ -16,7 +16,7 @@ namespace ThatsLit
 
         private static Func<object, EnemyInfo> enemyInfoOf;
 
-        // COMET 1.0.0 through 1.2.0: Comet.Client.Plugin.ApplyLocalExposure(SAIN Enemy enemy, ref float __result)
+        // COMET 1.0.0 through 1.3.0: Comet.Client.Plugin.ApplyLocalExposure(SAIN Enemy enemy, ref float __result)
         internal static MethodInfo FindTarget()
             => TryResolveTarget(out _);
 

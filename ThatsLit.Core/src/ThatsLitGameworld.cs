@@ -1008,6 +1008,8 @@ namespace ThatsLit
             player.RecentDetailCount5x5 = 0;
             player.LastCheckedTime = Time.time;
             player.LastCheckedPos = position;
+            if (markValidSample)
+                player.LastSampledTime = Time.time;
             player.HasValidSample = markValidSample;
         }
 
