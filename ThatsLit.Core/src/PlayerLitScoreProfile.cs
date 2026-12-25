@@ -1,7 +1,5 @@
 #define DEBUG_DETAILS
 using System;
-using Unity.Collections;
-using Unity.Jobs;
 using UnityEngine;
 
 namespace ThatsLit
@@ -22,8 +20,6 @@ namespace ThatsLit
         internal float litScoreFactor;
         internal float sunLightScore, moonLightScore;
         public ThatsLitPlayer Player { get; }
-        public CountPixelsJob PixelCountingJob { get; set; }
-        public JobHandle CountingJobHandle { get; set; }
         internal object ScoreCalcData { get; set; }
 
         public PlayerLitScoreProfile(ThatsLitPlayer player)
@@ -104,15 +100,12 @@ namespace ThatsLit
             return score;
         }
 
-        // Persistent pixel counting buffers, allocated lazily once and reused every readback
-        // (previously 3 TempJob NativeArrays were allocated + disposed per counted frame).
-        internal NativeArray<int> persistentCounted;
-        internal NativeArray<float> persistentLum;
         /// <summary>
-        /// True between StartCountPixels and the next CompleteCountPixels. Frames without a newly scheduled count read as
-        /// "nothing counted" (exactly what the former disposed-per-frame arrays produced: IsCreated == false).
+        /// True between CountPixels and the next CompleteCountPixels. Frames without a new sample read as
+        /// "nothing counted".
         /// </summary>
         internal bool hasPendingCount;
+        internal CachedPixelSample pendingSample;
         internal struct CachedPixelSample
         {
             public int shine, high, highMid, mid, midLow, low, dark, valid;
@@ -140,101 +133,23 @@ namespace ThatsLit
             cachedReadAngleIndex = 0;
             useCachedPixelsOnSkip = false;
         }
-        /// <summary>
-        /// Complete any in-flight count and (lazily) allocate the persistent buffers.
-        /// CountPixelsJob.Execute() overwrites all slots once at completion, so no per-frame zero-clear copy is needed.
-        /// </summary>
-        internal void PrepareBuffers()
-        {
-            CountingJobHandle.Complete();
-            if (!persistentCounted.IsCreated) persistentCounted = new NativeArray<int>(8, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-            if (!persistentLum.IsCreated) persistentLum = new NativeArray<float>(2, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-        }
 
         /// <summary>
-        /// Complete any in-flight job and release the persistent buffers. Safe to call repeatedly.
+        /// Clear any pending pixel count and cached angle samples. Safe to call repeatedly.
         /// </summary>
         internal void DisposeBuffers()
         {
-            CountingJobHandle.Complete();
             hasPendingCount = false;
             hasAnyPixelSample = false;
+            pendingSample = default;
             lastSampleTime = float.NegativeInfinity;
             lastScoreCalculatedFrame = -1;
             ClearCachedAngleSamples();
-            if (persistentCounted.IsCreated) persistentCounted.Dispose();
-            if (persistentLum.IsCreated) persistentLum.Dispose();
-            persistentCounted = default;
-            persistentLum = default;
-            // The job struct holds copies of the (now freed) persistent arrays: drop them so nothing reads freed memory.
-            var job = PixelCountingJob;
-            job.tex = default; // Borrowed from ThatsLitPlayer; only that owner disposes it.
-            job.counted = default;
-            job.lum = default;
-            PixelCountingJob = job;
         }
 
         public void Dispose()
         {
-            CountingJobHandle.Complete();
-            var job = PixelCountingJob;
-            job.tex = default;
-            PixelCountingJob = job;
             DisposeBuffers();
-        }
-
-        public struct CountPixelsJob : IJob
-        {
-            [ReadOnly] public NativeArray<Color32> tex;
-            [WriteOnly] public NativeArray<int> counted; // pxS, pxH, pxHM, pxM, pxML, pxL, pxD, valid
-            [WriteOnly] public NativeArray<float> lum; // lum, lumNonDark
-            public float thS, thH, thHM, thM, thML, thL;
-
-            public void Execute()
-            {
-                const float Inv765 = 1f / 765f;
-                int pxS = 0, pxH = 0, pxHM = 0, pxM = 0, pxML = 0, pxL = 0, pxD = 0, valid = 0;
-                float totalLum = 0f, totalLumNonDark = 0f;
-                int len = tex.Length;
-                for (int i = 0; i < len; i++)
-                {
-                    Color32 c = tex[i];
-                    // Exact byte equivalent of (c == Color.white || c.a <= 0.5f) without the Color32 -> Color conversion:
-                    // Color == is approximate (sqr diff < 1e-10) but 8-bit channels differ by >= 1/255, so only RGBA 255 matches.
-                    if (c.a <= 127 || (c.r & c.g & c.b & c.a) == 255)
-                        continue;
-
-                    float pxLum = (c.r + c.g + c.b) * Inv765;
-                    totalLum += pxLum;
-                    if (pxLum < thL)
-                    {
-                        pxD++;
-                    }
-                    else
-                    {
-                        totalLumNonDark += pxLum;
-                        if (pxLum >= thS) pxS++;
-                        else if (pxLum >= thH) pxH++;
-                        else if (pxLum >= thHM) pxHM++;
-                        else if (pxLum >= thM) pxM++;
-                        else if (pxLum >= thML) pxML++;
-                        else if (pxLum >= thL) pxL++;
-                    }
-
-                    valid++;
-                }
-
-                counted[0] = pxS;
-                counted[1] = pxH;
-                counted[2] = pxHM;
-                counted[3] = pxM;
-                counted[4] = pxML;
-                counted[5] = pxL;
-                counted[6] = pxD;
-                counted[7] = valid;
-                lum[0] = totalLum;
-                lum[1] = totalLumNonDark;
-            }
         }
     }
 }

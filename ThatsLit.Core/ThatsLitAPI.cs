@@ -17,7 +17,7 @@ namespace ThatsLit
         {
             tlp = null;
             if (player == null) return false;
-            var world = Singleton<ThatsLitGameworld>.Instance;
+            var world = ThatsLitGameworld.Instance;
             if (world == null || world.AllThatsLitPlayers == null) return false;
             return world.AllThatsLitPlayers.TryGetValue(player, out tlp) && tlp != null;
         }
@@ -448,7 +448,7 @@ namespace ThatsLit
         public static bool SampleAllTerrainBucketsDirect (ThatsLitPlayer player, float[] outProne, float[] outRegular)
         {
             if (player == null || player.TerrainDetails == null) return false;
-            var world = Singleton<ThatsLitGameworld>.Instance;
+            var world = ThatsLitGameworld.Instance;
             if (world == null) return false;
             return world.SampleAllTerrainBuckets(player.TerrainDetails, outProne, outRegular);
         }
@@ -499,7 +499,7 @@ namespace ThatsLit
         }
         public static float GetTerrainDetailScoreCenter3x3Direct (ThatsLitPlayer player)
         {
-            var world = Singleton<ThatsLitGameworld>.Instance;
+            var world = ThatsLitGameworld.Instance;
             if (player == null || player.TerrainDetails == null || player.Player == null || world == null || world.AllThatsLitPlayers == null)
                 return 0f;
             var score = world.CalculateDetailScore(player.TerrainDetails, Vector3.zero, 0, 0);

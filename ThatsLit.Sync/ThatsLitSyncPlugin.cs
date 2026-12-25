@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Unity.IL2CPP;
+using Il2CppInterop.Runtime.InteropTypes;
 using Comfort.Common;
 using EFT;
 using EFT.Communications;
@@ -21,7 +23,7 @@ namespace ThatsLit.Sync
     public static class AssemblyInfo
     {
         public const string Title = ModName;
-        public const string Description = "Optional Fika 2.4 / Headless sync plugin for That's Lit";
+        public const string Description = "Optional Fika 3.0 / Headless 2.0 sync plugin for That's Lit";
         public const string Configuration = SPTVersion;
         public const string Company = "";
         public const string Product = ModName;
@@ -29,23 +31,24 @@ namespace ThatsLit.Sync
         public const string Trademark = "";
         public const string Culture = "";
 
-        public const int TarkovVersion = 40743;
+        public const int TarkovVersion = 48982;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "aki8700-ThatsLitSync";
-        public const string ModVersion = "1.416.2";
-        public const string SPTGUID = "com.SPT.core";
-        public const string SPTVersion = "4.1.0";
+        public const string ModVersion = "1.500.0";
+        public const string SPTGUID = "com.sptushonka.core";
+        public const string SPTVersion = "5.0.0";
     }
 
     [BepInPlugin("bastudio.thatslit.sync", ModName, ModVersion)]
     [BepInDependency(SPTGUID, SPTVersion)]
     [BepInDependency("bastudio.thatslit", ModVersion)]
-    [BepInDependency("com.fika.core", "2.4.0")]
+    [BepInDependency("com.fika.core", "3.0.0")]
     [BepInDependency("com.fika.headless", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInProcess(EscapeFromTarkov)]
     [DefaultExecutionOrder(100)]
-    public class ThatsLitSyncPlugin : BaseUnityPlugin
+    public class ThatsLitSyncPlugin : BasePlugin
     {
+        internal static ThatsLitSyncPlugin Instance { get; private set; }
         public static Dictionary<int, Player> ActivePlayers = new Dictionary<int, Player>();
         public static ConfigEntry<bool> ShowInfo;
         public static ConfigEntry<bool> DebugLog;
@@ -59,6 +62,9 @@ namespace ThatsLit.Sync
 
         private bool isInitialized;
         private IFikaNetworkManager networkManager;
+        private FikaServer serverManager;
+        private FikaClient clientManager;
+        private IFikaGame activeFikaGame;
         private bool raidEnded;
         private bool warnedScoreVersionMismatch;
         private bool warnedTerrainVersionMismatch;
@@ -119,15 +125,25 @@ namespace ThatsLit.Sync
             public string Label;
         }
 
-        private void Awake()
+        private static bool SameObject(object a, object b)
         {
+            if (ReferenceEquals(a, b)) return true;
+            if (a is Il2CppObjectBase ia && b is Il2CppObjectBase ib)
+                return ia.Pointer == ib.Pointer;
+            return false;
+        }
+
+        public override void Load()
+        {
+            Instance = this;
             if (!ThatsLitPlugin.IsInitialized || ThatsLitPlugin.EnabledLighting == null)
             {
-                Logger.LogWarning("That's Lit Core is not initialized; skipping That's Lit Sync initialization.");
+                Log.LogWarning("That's Lit Core is not initialized; skipping That's Lit Sync initialization.");
                 return;
             }
 
             isInitialized = true;
+            AddComponent<ThatsLitSyncBehaviour>();
 
             ShowInfo = Config.Bind("Main", "Show Info", true, "Display synced brightness meters for remote players in the That's Lit HUD.");
             LogPackets = Config.Bind("Main", "LogPackets", false, "Log sent, relayed, and received sync packets to the BepInEx log.");
@@ -145,16 +161,9 @@ namespace ThatsLit.Sync
             ThatsLitAPI.OnPlayerBrightnessScoreCalculatedDirect += OnPlayerBrightnessScoreCalculatedDirect;
             ThatsLitAPI.OnPlayerSurroundingTerrainSampledDirect += OnPlayerSurroundingTerrainSampledDirect;
             ThatsLitAPI.OnMainPlayerGUI += OnMainPlayerGUI;
-
-            var manager = Singleton<IFikaNetworkManager>.Instance;
-            if ((manager is FikaServer server && server.Started) ||
-                (manager is FikaClient client && client.Started))
-            {
-                RegisterNetworkManager(manager);
-            }
         }
 
-        private void OnDestroy()
+        internal void UnloadRuntime()
         {
             if (!isInitialized)
                 return;
@@ -183,8 +192,9 @@ namespace ThatsLit.Sync
             if (player == null || player.IsAI)
                 return false;
 
-            if (player is FikaPlayer fikaPlayer &&
-                (raidEnded || fikaPlayer.IsObservedAI || fikaPlayer is FikaBot))
+            var fikaPlayer = player.TryCast<FikaPlayer>();
+            if (fikaPlayer != null &&
+                (raidEnded || fikaPlayer.IsObservedAI || fikaPlayer.TryCast<FikaBot>() != null))
             {
                 return false;
             }
@@ -193,13 +203,15 @@ namespace ThatsLit.Sync
                 return !FikaBackendUtils.IsHeadless && !Application.isBatchMode;
 
             // Fika reserves NetId 1 for the host. The dedicated HeadlessGame has no local player.
-            return player is ObservedPlayer observedPlayer &&
+            var observedPlayer = player.TryCast<ObservedPlayer>();
+            return observedPlayer != null &&
                 (!FikaBackendUtils.IsHeadlessGame || observedPlayer.NetId != 1);
         }
 
         private void OnBeforePlayerSetupDirect(ThatsLitPlayer player)
         {
-            if (!(player.Player is FikaPlayer fikaPlayer) || !ShouldSetupPlayer(fikaPlayer))
+            var fikaPlayer = player.Player.TryCast<FikaPlayer>();
+            if (fikaPlayer == null || !ShouldSetupPlayer(fikaPlayer))
                 return;
 
             if (!fikaPlayer.IsYourPlayer)
@@ -207,7 +219,7 @@ namespace ThatsLit.Sync
                 ThatsLitAPI.ToggleBrightnessProxyDirect(player, true);
                 // Grass scores come from the owning client too (Fika Headless has no GPUI detail data to sample).
                 ThatsLitAPI.ToggleTerrainProxyDirect(player, true);
-                if (networkManager is FikaServer)
+                if (serverManager != null)
                 {
                     // Force immediate broadcast of host's current state to the newly joined / reconnected peer.
                     lastSent = float.NegativeInfinity;
@@ -220,7 +232,7 @@ namespace ThatsLit.Sync
             activeThatsLitPlayers[fikaPlayer.NetId] = player;
 
             if (DebugLog.Value)
-                Logger.LogInfo($"Player {fikaPlayer.Profile?.Nickname ?? string.Empty} #{fikaPlayer.NetId} set up (proxy: {!fikaPlayer.IsYourPlayer}, terrain proxy: {ThatsLitAPI.IsTerrainProxyDirect(player)}).");
+                Log.LogInfo($"Player {fikaPlayer.Profile?.Nickname ?? string.Empty} #{fikaPlayer.NetId} set up (proxy: {!fikaPlayer.IsYourPlayer}, terrain proxy: {ThatsLitAPI.IsTerrainProxyDirect(player)}).");
         }
 
         private void OnMainPlayerGUI()
@@ -228,7 +240,7 @@ namespace ThatsLit.Sync
             if (!ShowInfo.Value)
                 return;
 
-            var world = Singleton<ThatsLitGameworld>.Instance;
+            var world = ThatsLitGameworld.Instance;
             if (world?.AllThatsLitPlayers == null || world.AllThatsLitPlayers.Count <= 1)
                 return;
 
@@ -243,7 +255,7 @@ namespace ThatsLit.Sync
 
             foreach (var player in world.AllThatsLitPlayers.Values)
             {
-                if (player == null || !(player.Player is ObservedPlayer))
+                if (player == null || player.Player.TryCast<ObservedPlayer>() == null)
                     continue;
 
                 if (isLayout)
@@ -293,13 +305,14 @@ namespace ThatsLit.Sync
 
         private void OnFikaGameCreated(FikaGameCreatedEvent ev)
         {
+            activeFikaGame = ev?.Game;
             raidEnded = false;
 
             if (ThatsLitPlugin.EnabledLighting != null && ThatsLitPlugin.EnabledLighting.Value)
                 return;
 
             const string message = "That's Lit brightness is disabled locally.";
-            Logger.LogWarning(message);
+            Log.LogWarning(message);
             if (!FikaBackendUtils.IsHeadless && !Application.isBatchMode)
             {
                 NotificationManager.DisplayWarningNotification(message);
@@ -309,6 +322,7 @@ namespace ThatsLit.Sync
 
         private void OnFikaGameEnded(FikaGameEndedEvent ev)
         {
+            activeFikaGame = null;
             raidEnded = true;
             ClearRaidState();
         }
@@ -329,7 +343,7 @@ namespace ThatsLit.Sync
             ResetTerrainSendState();
         }
 
-        private void Update()
+        internal void Tick()
         {
             if (!isInitialized || raidEnded)
                 return;
@@ -414,8 +428,8 @@ namespace ThatsLit.Sync
 
             ActivePlayers.TryGetValue(disconnectedNetId, out var trackedPlayer);
             Player expectedPlayer = peerPlayer != null ? (Player)peerPlayer : state?.CachedPlayer;
-            // ReferenceEquals: a destroyed Player compares == null, but it still identifies whose entry this is.
-            bool trackedBelongsToPeer = ReferenceEquals(trackedPlayer, null) || ReferenceEquals(expectedPlayer, null) || ReferenceEquals(trackedPlayer, expectedPlayer);
+            // SameObject: a destroyed Player compares == null, but its IL2CPP pointer still identifies whose entry this is.
+            bool trackedBelongsToPeer = ReferenceEquals(trackedPlayer, null) || ReferenceEquals(expectedPlayer, null) || SameObject(trackedPlayer, expectedPlayer);
             if (trackedBelongsToPeer)
             {
                 ActivePlayers.Remove(disconnectedNetId);
@@ -489,22 +503,31 @@ namespace ThatsLit.Sync
 
         private void RegisterNetworkManager(IFikaNetworkManager manager)
         {
-            if (ReferenceEquals(networkManager, manager))
+            if (SameObject(networkManager, manager))
                 return;
 
             UnregisterNetworkManager();
-            switch (manager)
+            var il2cppManager = manager as Il2CppObjectBase;
+            var server = il2cppManager?.TryCast<FikaServer>() ?? manager as FikaServer;
+            if (server != null)
             {
-                case FikaServer server:
-                    server.RegisterPacket<ScorePacket, NetPeer>(HandlePacketServer);
-                    server.RegisterPacket<TerrainScorePacket, NetPeer>(HandleTerrainPacketServer);
-                    break;
-                case FikaClient client:
+                server.RegisterPacket<ScorePacket, NetPeer>(HandlePacketServer);
+                server.RegisterPacket<TerrainScorePacket, NetPeer>(HandleTerrainPacketServer);
+                serverManager = server;
+            }
+            else
+            {
+                var client = il2cppManager?.TryCast<FikaClient>() ?? manager as FikaClient;
+                if (client != null)
+                {
                     client.RegisterPacket<ScorePacket>(HandlePacketClient);
                     client.RegisterPacket<TerrainScorePacket>(HandleTerrainPacketClient);
-                    break;
-                default:
+                    clientManager = client;
+                }
+                else
+                {
                     return;
+                }
             }
 
             networkManager = manager;
@@ -512,7 +535,7 @@ namespace ThatsLit.Sync
 
         private void OnFikaNetworkManagerDestroyed(FikaNetworkManagerDestroyedEvent ev)
         {
-            if (ReferenceEquals(networkManager, ev.Manager))
+            if (SameObject(networkManager, ev.Manager))
                 UnregisterNetworkManager();
         }
 
@@ -521,6 +544,8 @@ namespace ThatsLit.Sync
             networkManager?.UnregisterPacket<ScorePacket>();
             networkManager?.UnregisterPacket<TerrainScorePacket>();
             networkManager = null;
+            serverManager = null;
+            clientManager = null;
             peerStates.Clear();
             netIdToPeer.Clear();
             stalePeers.Clear();
@@ -539,7 +564,7 @@ namespace ThatsLit.Sync
             }
 
             PruneDestroyedActivePlayers();
-            if (ev != null && ReferenceEquals(networkManager, ev.NetworkManager) && networkManager is FikaClient)
+            if (ev != null && SameObject(networkManager, ev.NetworkManager) && clientManager != null)
             {
                 lastSent = float.NegativeInfinity;
                 ResetTerrainSendState();
@@ -576,7 +601,7 @@ namespace ThatsLit.Sync
                     return false;
                 }
 
-                var clientAllPlayers = Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers;
+                var clientAllPlayers = ThatsLitGameworld.Instance?.AllThatsLitPlayers;
                 if (clientAllPlayers != null && clientAllPlayers.TryGetValue(clientPlayer, out tlp) && tlp != null)
                 {
                     activeThatsLitPlayers[netId] = tlp;
@@ -599,7 +624,7 @@ namespace ThatsLit.Sync
             {
                 if (peerPlayer != null)
                 {
-                    if (ReferenceEquals(peerPlayer, peerState.CachedPlayer) && peerPlayer.NetId == netId)
+                    if (SameObject(peerPlayer, peerState.CachedPlayer) && peerPlayer.NetId == netId)
                     {
                         tlp = peerState.CachedThatsLitPlayer;
                         return true;
@@ -614,7 +639,7 @@ namespace ThatsLit.Sync
 
             Player player;
             tlp = null;
-            var allPlayers = Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers;
+            var allPlayers = ThatsLitGameworld.Instance?.AllThatsLitPlayers;
 
             if (peerPlayer != null)
             {
@@ -625,7 +650,8 @@ namespace ThatsLit.Sync
                 {
                     ActivePlayers.Remove(netId);
                     activeThatsLitPlayers.Remove(netId);
-                    if (peerPlayer is FikaPlayer fp &&
+                    var fp = peerPlayer.TryCast<FikaPlayer>();
+                    if (fp != null &&
                         ShouldSetupPlayer(fp) &&
                         allPlayers != null &&
                         allPlayers.TryGetValue(fp, out tlp) &&
@@ -640,7 +666,7 @@ namespace ThatsLit.Sync
                         }
                         player = fp;
                         if (DebugLog.Value)
-                            Logger.LogInfo($"Recovered active remote player {fp.Profile?.Nickname ?? string.Empty} #{fp.NetId} after reconnect.");
+                            Log.LogInfo($"Recovered active remote player {fp.Profile?.Nickname ?? string.Empty} #{fp.NetId} after reconnect.");
                     }
                     else
                     {
@@ -649,7 +675,7 @@ namespace ThatsLit.Sync
                     }
                 }
 
-                if (player == null || player.IsYourPlayer || !ReferenceEquals(peerPlayer, player))
+                if (player == null || player.IsYourPlayer || !SameObject(peerPlayer, player))
                 {
                     tlp = null;
                     return false;
@@ -677,8 +703,8 @@ namespace ThatsLit.Sync
                     {
                         foreach (var kvp in allPlayers)
                         {
-                            if (kvp.Key is ObservedPlayer observed &&
-                                observed != null &&
+                            var observed = kvp.Key.TryCast<ObservedPlayer>();
+                            if (observed != null &&
                                 kvp.Value != null &&
                                 observed.NetId == netId &&
                                 !observed.IsYourPlayer &&
@@ -691,14 +717,14 @@ namespace ThatsLit.Sync
                                 player = observed;
                                 tlp = kvp.Value;
                                 if (DebugLog.Value)
-                                    Logger.LogInfo($"Recovered active remote player {observed.Profile?.Nickname ?? string.Empty} #{observed.NetId} after reconnect.");
+                                    Log.LogInfo($"Recovered active remote player {observed.Profile?.Nickname ?? string.Empty} #{observed.NetId} after reconnect.");
                                 break;
                             }
                         }
                     }
                 }
 
-                if (player == null || player.IsYourPlayer || !(player is ObservedPlayer) || !ShouldSetupPlayer(player))
+                if (player == null || player.IsYourPlayer || player.TryCast<ObservedPlayer>() == null || !ShouldSetupPlayer(player))
                 {
                     tlp = null;
                     return false;
@@ -761,7 +787,7 @@ namespace ThatsLit.Sync
                 if (packet.version != 0 && !warnedScoreVersionMismatch)
                 {
                     warnedScoreVersionMismatch = true;
-                    Logger.LogWarning($"Dropping ScorePacket with mismatched protocol version {packet.version} (expected {ScorePacket.CurrentVersion}). Ensure all clients and host run the same That's Lit Sync version.");
+                    Log.LogWarning($"Dropping ScorePacket with mismatched protocol version {packet.version} (expected {ScorePacket.CurrentVersion}). Ensure all clients and host run the same That's Lit Sync version.");
                 }
                 return false;
             }
@@ -774,7 +800,8 @@ namespace ThatsLit.Sync
 
         private void HandlePacketServer(ScorePacket packet, NetPeer peer)
         {
-            if (!(networkManager is FikaServer server) || !server.Started || peer == null)
+            var server = serverManager;
+            if (server == null || !server.Started || peer == null)
                 return;
 
             float now = Time.unscaledTime;
@@ -787,19 +814,20 @@ namespace ThatsLit.Sync
 
             server.SendData(ref packet, DeliveryMethod.Sequenced, peer);
             if (LogPackets.Value)
-                Logger.LogInfo($"Relayed #{packet.netId} {packet.score:F2}/{packet.ambienceScore:F2}/{packet.litScoreFactor:F2}/{packet.baseAmbienceScore:F2} at f{Time.frameCount}.");
+                Log.LogInfo($"Relayed #{packet.netId} {packet.score:F2}/{packet.ambienceScore:F2}/{packet.litScoreFactor:F2}/{packet.baseAmbienceScore:F2} at f{Time.frameCount}.");
         }
 
         private void HandlePacketClient(ScorePacket packet)
         {
             if (TryApplyRemoteScore(in packet) && LogPackets.Value)
-                Logger.LogInfo($"Received #{packet.netId} {packet.score:F2}/{packet.ambienceScore:F2}/{packet.litScoreFactor:F2}/{packet.baseAmbienceScore:F2} at f{Time.frameCount}.");
+                Log.LogInfo($"Received #{packet.netId} {packet.score:F2}/{packet.ambienceScore:F2}/{packet.litScoreFactor:F2}/{packet.baseAmbienceScore:F2} at f{Time.frameCount}.");
         }
 
         private void OnPlayerBrightnessScoreCalculatedDirect(ThatsLitPlayer player, float score, float ambienceScore)
         {
+            var fikaPlayer = player.Player.TryCast<FikaPlayer>();
             if (raidEnded || FikaBackendUtils.IsHeadless || Application.isBatchMode ||
-                !(player.Player is FikaPlayer fikaPlayer) || !fikaPlayer.IsYourPlayer)
+                fikaPlayer == null || !fikaPlayer.IsYourPlayer)
             {
                 return;
             }
@@ -808,11 +836,11 @@ namespace ThatsLit.Sync
             if (now - lastSent < ScoreMinInterval)
                 return;
 
-            if (Singleton<IFikaGame>.Instance?.GameController?.GameInstance?.Status != GameStatus.Started)
+            if (activeFikaGame?.GameController?.GameInstance?.Status != GameStatus.Started)
                 return;
 
-            FikaServer server = networkManager as FikaServer;
-            FikaClient client = networkManager as FikaClient;
+            FikaServer server = serverManager;
+            FikaClient client = clientManager;
             bool canSendServer = server != null && server.Started && !FikaBackendUtils.IsSinglePlayer;
             bool canSendClient = !canSendServer && client != null &&
                                  client.ServerConnection?.ConnectionState == ConnectionState.Connected;
@@ -839,13 +867,13 @@ namespace ThatsLit.Sync
             {
                 server.SendData(ref packet, DeliveryMethod.Sequenced);
                 if (LogPackets.Value)
-                    Logger.LogInfo($"Broadcast #{packet.netId} {score:F2}/{ambienceScore:F2}/{litScoreFactor:F2}/{baseAmbienceScore:F2} at f{Time.frameCount}.");
+                    Log.LogInfo($"Broadcast #{packet.netId} {score:F2}/{ambienceScore:F2}/{litScoreFactor:F2}/{baseAmbienceScore:F2} at f{Time.frameCount}.");
             }
             else
             {
                 client.SendData(ref packet, DeliveryMethod.Sequenced);
                 if (LogPackets.Value)
-                    Logger.LogInfo($"Uploaded #{packet.netId} {score:F2}/{ambienceScore:F2}/{litScoreFactor:F2}/{baseAmbienceScore:F2} at f{Time.frameCount}.");
+                    Log.LogInfo($"Uploaded #{packet.netId} {score:F2}/{ambienceScore:F2}/{litScoreFactor:F2}/{baseAmbienceScore:F2} at f{Time.frameCount}.");
             }
 
             lastSent = now;
@@ -874,7 +902,7 @@ namespace ThatsLit.Sync
                 if (packet.version != 0 && !warnedTerrainVersionMismatch)
                 {
                     warnedTerrainVersionMismatch = true;
-                    Logger.LogWarning($"Dropping TerrainScorePacket with mismatched protocol version {packet.version} (expected {TerrainScorePacket.CurrentVersion}). Ensure all clients and host run the same That's Lit Sync version.");
+                    Log.LogWarning($"Dropping TerrainScorePacket with mismatched protocol version {packet.version} (expected {TerrainScorePacket.CurrentVersion}). Ensure all clients and host run the same That's Lit Sync version.");
                 }
                 return false;
             }
@@ -889,7 +917,8 @@ namespace ThatsLit.Sync
 
         private void HandleTerrainPacketServer(TerrainScorePacket packet, NetPeer peer)
         {
-            if (!(networkManager is FikaServer server) || !server.Started || peer == null)
+            var server = serverManager;
+            if (server == null || !server.Started || peer == null)
                 return;
 
             float now = Time.unscaledTime;
@@ -902,19 +931,20 @@ namespace ThatsLit.Sync
 
             // Terrain scores are only consumed by AI vision on the host; do not relay to other clients.
             if (LogPackets.Value)
-                Logger.LogInfo($"Applied terrain #{packet.netId} (5: {TerrainScorePacket.Decode(packet.prone.B0):F3}/{TerrainScorePacket.Decode(packet.regular.B0):F3}) at f{Time.frameCount}.");
+                Log.LogInfo($"Applied terrain #{packet.netId} (5: {TerrainScorePacket.Decode(packet.prone.B0):F3}/{TerrainScorePacket.Decode(packet.regular.B0):F3}) at f{Time.frameCount}.");
         }
 
         private void HandleTerrainPacketClient(TerrainScorePacket packet)
         {
             if (TryApplyRemoteTerrain(in packet) && LogPackets.Value)
-                Logger.LogInfo($"Received terrain #{packet.netId} (5: {TerrainScorePacket.Decode(packet.prone.B0):F3}/{TerrainScorePacket.Decode(packet.regular.B0):F3}) at f{Time.frameCount}.");
+                Log.LogInfo($"Received terrain #{packet.netId} (5: {TerrainScorePacket.Decode(packet.prone.B0):F3}/{TerrainScorePacket.Decode(packet.regular.B0):F3}) at f{Time.frameCount}.");
         }
 
         private void OnPlayerSurroundingTerrainSampledDirect(ThatsLitPlayer player)
         {
+            var fikaPlayer = player.Player.TryCast<FikaPlayer>();
             if (raidEnded || FikaBackendUtils.IsHeadless || Application.isBatchMode ||
-                !(player.Player is FikaPlayer fikaPlayer) || !fikaPlayer.IsYourPlayer)
+                fikaPlayer == null || !fikaPlayer.IsYourPlayer)
             {
                 return;
             }
@@ -924,11 +954,11 @@ namespace ThatsLit.Sync
             if (now - lastTerrainSent < TerrainMinInterval)
                 return;
 
-            if (Singleton<IFikaGame>.Instance?.GameController?.GameInstance?.Status != GameStatus.Started)
+            if (activeFikaGame?.GameController?.GameInstance?.Status != GameStatus.Started)
                 return;
 
             // Only clients upload terrain scores to the host (host evaluates its own local player directly).
-            FikaClient client = networkManager as FikaClient;
+            FikaClient client = clientManager;
             if (client == null || client.ServerConnection?.ConnectionState != ConnectionState.Connected)
                 return;
 
@@ -972,7 +1002,7 @@ namespace ThatsLit.Sync
             lastTerrainRegular = sendTerrainRegular;
             zeroTerrainConfirmSent = anyNonZero ? 0 : (changed ? 0 : zeroTerrainConfirmSent + 1);
             if (LogPackets.Value)
-                Logger.LogInfo($"Uploaded terrain #{packet.netId} (5: {terrainScratchProne[0]:F3}/{terrainScratchRegular[0]:F3}, changed: {changed}) at f{Time.frameCount}.");
+                Log.LogInfo($"Uploaded terrain #{packet.netId} (5: {terrainScratchProne[0]:F3}/{terrainScratchRegular[0]:F3}, changed: {changed}) at f{Time.frameCount}.");
         }
     }
 }

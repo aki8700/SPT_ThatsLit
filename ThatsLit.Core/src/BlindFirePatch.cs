@@ -1,10 +1,11 @@
+using System;
+using System.Collections.Generic;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using UnityEngine;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace ThatsLit.Patches.Vision
 {
@@ -14,6 +15,7 @@ namespace ThatsLit.Patches.Vision
         {
             public Vector3 cachedUnitOffset;
             public float nextResampleTime;
+            public float lastTouchedTime;
             public Vector3 lastAppliedOffset;
             public Vector3 lastAppliedPoint;
             private int _applied;
@@ -40,9 +42,61 @@ namespace ThatsLit.Patches.Vision
             }
         }
 
-        private static readonly ConditionalWeakTable<BotAimingData, ScatterState> _scatterStates
-            = new ConditionalWeakTable<BotAimingData, ScatterState>();
+        private const int PruneThreshold = 64;
+        private const float StaleAgeSec = 60f;
+        private static readonly object _scatterLock = new object();
+        private static readonly Dictionary<IntPtr, ScatterState> _scatterStates
+            = new Dictionary<IntPtr, ScatterState>(PruneThreshold);
+        private static readonly List<IntPtr> _staleScatterKeys = new List<IntPtr>(PruneThreshold);
+        private static float _lastScatterTime;
         private static int _activeAppliedCount;
+
+        internal static void ResetRaidState()
+        {
+            lock (_scatterLock)
+            {
+                foreach (var state in _scatterStates.Values)
+                    state.TryClearApplied();
+                _scatterStates.Clear();
+                _staleScatterKeys.Clear();
+                _lastScatterTime = 0f;
+            }
+        }
+
+        private static ScatterState GetOrCreateStateLocked(IntPtr ptr, float now)
+        {
+            if (now < _lastScatterTime)
+            {
+                foreach (var existing in _scatterStates.Values)
+                    existing.TryClearApplied();
+                _scatterStates.Clear();
+            }
+            _lastScatterTime = now;
+
+            if (_scatterStates.Count > PruneThreshold)
+            {
+                _staleScatterKeys.Clear();
+                foreach (var kv in _scatterStates)
+                {
+                    if (now - kv.Value.lastTouchedTime > StaleAgeSec)
+                    {
+                        kv.Value.TryClearApplied();
+                        _staleScatterKeys.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < _staleScatterKeys.Count; i++)
+                    _scatterStates.Remove(_staleScatterKeys[i]);
+                _staleScatterKeys.Clear();
+            }
+
+            if (!_scatterStates.TryGetValue(ptr, out var state))
+            {
+                state = new ScatterState();
+                _scatterStates[ptr] = state;
+            }
+            state.lastTouchedTime = now;
+            return state;
+        }
 
         private static bool IsFinite(Vector3 v)
         {
@@ -53,9 +107,9 @@ namespace ThatsLit.Patches.Vision
 
         protected override MethodBase GetTargetMethod()
         {
-            // EFT 40743: the obfuscated aiming class is now BotAimingData; the end point is stored in
-            // _endTargetPoint by UpdateEndTargetPoint() (the getter is a plain field read now).
-            return AccessTools.Method(typeof(BotAimingData), nameof(BotAimingData.UpdateEndTargetPoint));
+            // SPT 5.0.0 (IL2CPP): UpdateEndTargetPoint has CallerCount(0) (tail-called/inlined at the end of CheckDistAndRecalc).
+            // Patch CheckDistAndRecalc (CallerCount(1), not inlined, not SharedBody) which invokes UpdateEndTargetPoint.
+            return AccessTools.Method(typeof(BotAimingData), nameof(BotAimingData.CheckDistAndRecalc));
         }
 
         [PatchPrefix]
@@ -65,9 +119,15 @@ namespace ThatsLit.Patches.Vision
             if (__instance == null || Volatile.Read(ref _activeAppliedCount) <= 0)
                 return;
 
-            if (_scatterStates.TryGetValue(__instance, out var state))
+            ScatterState state;
+            lock (_scatterLock)
+            {
+                _scatterStates.TryGetValue(__instance.Pointer, out state);
+            }
+            if (state != null)
             {
                 __state = state;
+                state.lastTouchedTime = Time.time;
                 if (state.TryClearApplied())
                 {
                     Vector3 prevOffset = state.lastAppliedOffset;
@@ -87,18 +147,19 @@ namespace ThatsLit.Patches.Vision
         }
 
         [PatchPostfix]
-        public static void Postfix(BotAimingData __instance, BotOwner ____owner, ScatterState __state)
+        public static void Postfix(BotAimingData __instance, ScatterState __state)
         {
             if (!ThatsLitPlugin.EnabledMod.Value) return;
             if (!ThatsLitPlugin.ForceBlindFireScatter.Value) return;
-            if (__instance == null || ____owner == null || ____owner.IsDead) return;
+            BotOwner owner = __instance?._owner;
+            if (__instance == null || owner == null || owner.IsDead) return;
 
-            Player botPlayer = ____owner.GetPlayer;
+            Player botPlayer = owner.GetPlayer;
             if (botPlayer == null
-             || (botPlayer.HandsController as Player.FirearmController)?.Blindfire != true)
+             || botPlayer.HandsController.TryCast<Player.FirearmController>()?.Blindfire != true)
                 return;
 
-            var role = ____owner.Profile?.Info?.Settings?.Role;
+            var role = owner.Profile?.Info?.Settings?.Role;
             if (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(role))
                 return;
             if (!ThatsLitPlugin.IncludeBosses.Value && Utility.GetBotImpactType(role ?? WildSpawnType.assault) == BotImpactType.BOSS)
@@ -116,9 +177,20 @@ namespace ThatsLit.Patches.Vision
                 if (float.IsNaN(dis) || float.IsInfinity(dis) || dis <= 1e-4f)
                     return;
 
-                var state = __state ?? _scatterStates.GetOrCreateValue(__instance);
-
                 float now = Time.time;
+                ScatterState state = __state;
+                if (state == null)
+                {
+                    lock (_scatterLock)
+                    {
+                        state = GetOrCreateStateLocked(__instance.Pointer, now);
+                    }
+                }
+                else
+                {
+                    state.lastTouchedTime = now;
+                }
+
                 if (now >= state.nextResampleTime)
                 {
                     state.cachedUnitOffset = UnityEngine.Random.insideUnitSphere;

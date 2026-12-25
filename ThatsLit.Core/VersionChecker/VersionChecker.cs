@@ -41,6 +41,11 @@ namespace DrakiaXYZ.VersionChecker
         /// <returns></returns>
         public static bool CheckEftVersion(ManualLogSource Logger, PluginInfo Info, ConfigFile Config = null)
         {
+            return CheckEftVersion(Logger, Info.Metadata.Name, Info.Metadata.Version.ToString(), Config);
+        }
+
+        public static bool CheckEftVersion(ManualLogSource Logger, string pluginName, string pluginVersion, ConfigFile Config = null)
+        {
             int currentVersion;
             try
             {
@@ -54,7 +59,7 @@ namespace DrakiaXYZ.VersionChecker
             int buildVersion = BuildVersion;
             if (currentVersion != buildVersion)
             {
-                string errorMessage = $"ERROR: This version of {Info.Metadata.Name} v{Info.Metadata.Version} was built for Tarkov {buildVersion}, but you are running {currentVersion}. Please download the correct plugin version.";
+                string errorMessage = $"ERROR: This version of {pluginName} v{pluginVersion} was built for Tarkov {buildVersion}, but you are running {currentVersion}. Please download the correct plugin version.";
                 Logger.LogError(errorMessage);
 
                 if (Config != null)

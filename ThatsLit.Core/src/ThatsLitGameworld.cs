@@ -13,6 +13,7 @@ using SpatialPartitionClass = GPUInstancer.GPUInstancerSpatialPartitioningData<G
 using System.Reflection;
 using GPUInstancer;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using EFT.Weather;
@@ -21,6 +22,9 @@ namespace ThatsLit
 {
     public class ThatsLitGameworld : MonoBehaviour
     {
+        public ThatsLitGameworld(IntPtr ptr) : base(ptr) { }
+        public static ThatsLitGameworld Instance { get; internal set; }
+
         private const float ThrottlerPruneInterval = 60f;
         private const float ThrottlerEntryTtl = 60f;
         private const int ThrottlerPruneMinCount = 64;
@@ -131,9 +135,11 @@ namespace ThatsLit
             _nextPlayerScanTime = float.NegativeInfinity;
             ResetWeatherCache();
 
-            bool wasActive = Singleton<ThatsLitGameworld>.Instance == this;
+            bool wasActive = ThatsLitGameworld.Instance == this;
             if (wasActive)
-                Singleton<ThatsLitGameworld>.Instance = null;
+                ThatsLitGameworld.Instance = null;
+            Patches.Vision.EncounteringPatch.ResetRaidState();
+            Patches.Vision.BlindFirePatch.ResetRaidState();
             if (wasActive)
                 ThatsLitAPI.InvokeGameWorldDestroyed();
         }
@@ -162,7 +168,7 @@ namespace ThatsLit
             _nextThrottlerPruneTime = Time.time + ThrottlerPruneInterval;
             ResetWeatherCache();
 
-            Singleton<ThatsLitGameworld>.Instance = this;
+            ThatsLitGameworld.Instance = this;
             SceneManager.sceneLoaded += OnSceneLoaded;
             SceneManager.sceneUnloaded += OnSceneUnloaded;
 
@@ -172,7 +178,7 @@ namespace ThatsLit
             try { IsWinter = app?.Session?.Season == ESeason.Winter; } catch { IsWinter = false; }
             activeRaidSettings = app?._raidSettings;
             var gameWorld = Singleton<GameWorld>.Instance;
-            bool isHideout = gameWorld is HideoutGameWorld;
+            bool isHideout = gameWorld.TryCast<HideoutGameWorld>() != null;
             LocationId = isHideout ? null : (!string.IsNullOrEmpty(gameWorld?.LocationId) ? gameWorld.LocationId : activeRaidSettings?.LocationId);
             if (string.IsNullOrEmpty(LocationId)) LocationId = null;
 
@@ -423,7 +429,7 @@ namespace ThatsLit
             for (int i = 0; i < castedCount; i++)
             {
                 Collider casted = player.CastedFoliageColliders[i];
-                if (casted == null || casted is TerrainCollider) continue; // Somehow sometimes terrains can be casted
+                if (casted == null || casted.TryCast<TerrainCollider>() != null) continue; // Somehow sometimes terrains can be casted
                 Transform castedTransform = casted.transform;
                 Transform rootTransform = castedTransform.root;
                 if (rootTransform != null && rootTransform.gameObject.layer == 8) continue; // Somehow sometimes player spines are tagged PlayerSpiritAura, VB or vanilla?
@@ -791,35 +797,14 @@ namespace ThatsLit
             }
         }
 
-        static readonly FieldInfo _spDataField = AccessTools.Field(typeof(GPUInstancerDetailManager), "spData");
-        static readonly FieldInfo _initializingInstancesField = AccessTools.Field(typeof(GPUInstancerTerrainManager), "initalizingInstances");
-        static readonly AccessTools.FieldRef<GPUInstancerDetailManager, SpatialPartitionClass> _spDataRef = CreateFieldRef<GPUInstancerDetailManager, SpatialPartitionClass>("spData");
-        static readonly AccessTools.FieldRef<GPUInstancerTerrainManager, bool> _initializingInstancesRef = CreateFieldRef<GPUInstancerTerrainManager, bool>("initalizingInstances");
-
-        static AccessTools.FieldRef<TInstance, TField> CreateFieldRef<TInstance, TField>(string fieldName)
-        {
-            try
-            {
-                return AccessTools.FieldRefAccess<TInstance, TField>(fieldName);
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
         static bool IsInitializingInstances(GPUInstancerTerrainManager manager)
         {
-            if (_initializingInstancesRef != null)
-                return _initializingInstancesRef(manager);
-            return _initializingInstancesField != null && (bool)_initializingInstancesField.GetValue(manager);
+            return manager != null && manager.initalizingInstances;
         }
 
         static SpatialPartitionClass GetSpatialPartitionData(GPUInstancerDetailManager manager)
         {
-            if (_spDataRef != null)
-                return _spDataRef(manager);
-            return _spDataField?.GetValue(manager) as SpatialPartitionClass;
+            return manager?.spData;
         }
 
         static readonly int DetailKindSlotCount = ComputeDetailKindSlotCount();
@@ -993,7 +978,8 @@ namespace ThatsLit
                 return false;
             for (int i = 0; i < list.Count; i++)
             {
-                if (list[i] is GPUInstancerDetailManager dm && dm != null && dm.enabled)
+                var dm = list[i].TryCast<GPUInstancerDetailManager>();
+                if (dm != null && dm.enabled)
                     return true;
             }
             return false;
@@ -1041,7 +1027,7 @@ namespace ThatsLit
                 return false;
             }
 
-            if (!hadCachedManager || !ReferenceEquals(cachedManager, currentManager))
+            if (!hadCachedManager || !Utility.SameIl2CppObject(cachedManager, currentManager))
             {
                 if (hadCachedManager && !ReferenceEquals(cachedManager, null))
                     detailPrototypeCache.Remove(cachedManager);
@@ -1109,7 +1095,7 @@ namespace ThatsLit
                 cachedCellX = cellX;
                 cachedCellY = cellY;
                 cachedCell = spData.GetCell(BaseCellClass.CalculateHash(cellX, 0, cellY), out BaseCellClass abstractCell)
-                    ? abstractCell as CellClass
+                    ? abstractCell.TryCast<CellClass>()
                     : null;
                 cell = cachedCell;
             }
@@ -1174,7 +1160,7 @@ namespace ThatsLit
             if (neighborLayer < 0 || (uint)neighborLayer >= (uint)protoList.Count)
                 return 0;
 
-            var proto = protoList[neighborLayer] as GPUInstancerDetailPrototype;
+            var proto = protoList[neighborLayer].TryCast<GPUInstancerDetailPrototype>();
             if (proto == null)
                 return 0;
 
@@ -1326,7 +1312,7 @@ namespace ThatsLit
                 int protoCount = protoList.Count;
                 for (int d = 0; d < protoCount; d++)
                 {
-                    GPUInstancerDetailPrototype gPUInstancerDetailPrototype = protoList[d] as GPUInstancerDetailPrototype;
+                    GPUInstancerDetailPrototype gPUInstancerDetailPrototype = protoList[d].TryCast<GPUInstancerDetailPrototype>();
                     if (gPUInstancerDetailPrototype == null) continue;
                     int resolution = gPUInstancerDetailPrototype.detailResolution;
                     if (resolution <= 0) continue;
@@ -1365,7 +1351,7 @@ namespace ThatsLit
                                     cachedCellX = minCellX;
                                     cachedCellY = minCellY;
                                     cachedCell = spData.GetCell(BaseCellClass.CalculateHash(minCellX, 0, minCellY), out BaseCellClass abstractCell)
-                                        ? abstractCell as CellClass
+                                        ? abstractCell.TryCast<CellClass>()
                                         : null;
                                     cell = cachedCell;
                                 }

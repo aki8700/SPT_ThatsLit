@@ -1,5 +1,5 @@
 #define DEBUG_DETAILS
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using EFT;
 using HarmonyLib;
 using System;
@@ -15,9 +15,6 @@ namespace ThatsLit
 {
     public class SeenCoefPatch : ModulePatch
     {
-        private static readonly AccessTools.FieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>> _allPartsVisionRef
-            = AccessTools.FieldRefAccess<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>>("_allPartsVision");
-
         protected override MethodBase GetTargetMethod()
         {
             // EFT 40743: the old seen-coef method (returning "seconds to be seen") is replaced by
@@ -34,7 +31,7 @@ namespace ThatsLit
             if (info == null || info.Person == null)
                 return false;
 
-            var players = Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers;
+            var players = ThatsLitGameworld.Instance?.AllThatsLitPlayers;
             if (players == null || !players.TryGetValue(info.Person, out player) || player == null || player.Player == null)
             {
                 player = null;
@@ -75,10 +72,10 @@ namespace ThatsLit
             && TryGetTarget(info, out var player, out _)
             && player.PlayerLitScoreProfile?.HasFreshScore() == true;
 
-        [ThreadStatic] internal static BotOwner _lastThresholdBot;
+        [ThreadStatic] internal static IntPtr _lastThresholdBotPtr;
         [ThreadStatic] internal static int _lastThresholdFrame;
         [ThreadStatic] internal static float _lastThresholdVcs;
-        [ThreadStatic] internal static Dictionary<BodyPartType, EnemyPartVision> _lastThresholdParts;
+        [ThreadStatic] internal static Il2CppSystem.Collections.Generic.Dictionary<BodyPartType, EnemyPartVision> _lastThresholdParts;
 
         [PatchPostfix]
         // SAIN's patches are SPT ModulePatches whose Harmony id is the patch class name, so "me.sol.sain" alone never matched.
@@ -86,7 +83,7 @@ namespace ThatsLit
         public static void PatchPostfix(EnemyInfo __instance, float personalLastSeenTime, Vector3 personalLastSeenPos, float deltaTime, ref float __result)
         {
             // Always clear previous enemy's threshold context so non-That's-Lit enemies (e.g. AI vs AI) in the same frame never inherit it.
-            _lastThresholdBot = null;
+            _lastThresholdBotPtr = IntPtr.Zero;
             _lastThresholdFrame = 0;
             _lastThresholdVcs = 0f;
             _lastThresholdParts = null;
@@ -135,7 +132,7 @@ namespace ThatsLit
                  || botParts == null || !botParts.TryGetValue(BodyPartType.head, out var botHead) || botHead == null)
                     return;
 
-                var gameworld = Singleton<ThatsLitGameworld>.Instance;
+                var gameworld = ThatsLitGameworld.Instance;
                 float now = Time.time;
                 Vector3 playerPos = eftPlayer.Position;
                 Vector3 botPos = owner.Position;
@@ -168,8 +165,8 @@ namespace ThatsLit
                 float rand4 = UnityEngine.Random.Range(0f, 1f);
                 float rand5 = UnityEngine.Random.Range(0f, 1f);
 
-                Player.FirearmController botFC = botPlayer.HandsController as Player.FirearmController;
-                Player.FirearmController playerFC = eftPlayer.HandsController as Player.FirearmController;
+                Player.FirearmController botFC = botPlayer.HandsController.TryCast<Player.FirearmController>();
+                Player.FirearmController playerFC = eftPlayer.HandsController.TryCast<Player.FirearmController>();
                 Vector3 botVisionDir = botPlayer.LookDirection;
                 var visionAngleDelta = Vector3.Angle(botVisionDir, eyeToPlayerBody);
                 var visionAngleDelta90Clamped = Mathf.InverseLerp(0, 90f, visionAngleDelta);
@@ -298,7 +295,7 @@ namespace ThatsLit
                 if (visionAngleDelta > 85) canSeeLaser = false;
 
                 var lastNearest = player.lastNearest;
-                bool nearestAI = ReferenceEquals(lastNearest, owner);
+                bool nearestAI = Utility.SameIl2CppObject(lastNearest, owner);
                 if (!nearestAI)
                 {
                     float currentBotDistanceSqr = (playerPos - botPos).sqrMagnitude;
@@ -969,35 +966,21 @@ namespace ThatsLit
                 // Simulate the situation where part of a player is seen but the bot failed to recognize it due to the lack of full view
                 var visibleParts = 6f; // Starts at 6 in case all parts are not alawys checked
                 var upperVisible = 4;
-                Dictionary<BodyPartType, EnemyPartVision> allPartsVision = null;
+                Il2CppSystem.Collections.Generic.Dictionary<BodyPartType, EnemyPartVision> allPartsVision = null;
                 // The parts' LOS state is from the previous look tick (GetVisibilityChangeSpeedK runs before CalculatePartVisibility).
                 // Only read it when a consumer exists: Body Parts Recognition, or the flashlight reaction's upperVisible gate.
                 if (ThatsLitPlugin.EnableBodyPartsRecognition.Value
                  || (ThatsLitPlugin.EnableExtraFlashLightReaction.Value && canSeeLight && playerFC != null))
                 {
-                    allPartsVision = _allPartsVisionRef(__instance);
+                    allPartsVision = __instance._allPartsVision;
                     float occludedParts = 0f;
                     int occludedUpper = 0;
                     int partsWithLos = 0;
                     var activeParts = __instance.AllActiveParts;
                     if (allPartsVision != null && activeParts != null)
                     {
-                        if ((object)activeParts is List<BodyPartType> activeList)
-                        {
-                            int count = activeList.Count;
-                            for (int i = 0; i < count; i++)
-                                AccumulatePartVision(allPartsVision, activeList[i], ref occludedParts, ref occludedUpper, ref partsWithLos);
-                        }
-                        else if ((object)activeParts is BodyPartType[] activeArray)
-                        {
-                            for (int i = 0; i < activeArray.Length; i++)
-                                AccumulatePartVision(allPartsVision, activeArray[i], ref occludedParts, ref occludedUpper, ref partsWithLos);
-                        }
-                        else
-                        {
-                            foreach (BodyPartType partType in activeParts)
-                                AccumulatePartVision(allPartsVision, partType, ref occludedParts, ref occludedUpper, ref partsWithLos);
-                        }
+                        foreach (BodyPartType partType in activeParts)
+                            AccumulatePartVision(allPartsVision, partType, ref occludedParts, ref occludedUpper, ref partsWithLos);
                     }
                     // No part had LOS on the previous tick => this is the first tick entering LOS and the per-part LOS data
                     // is stale (all false). Don't penalize it as "fully occluded".
@@ -1187,10 +1170,10 @@ namespace ThatsLit
                     if (kOut > 0.0 && kOut <= float.MaxValue && !double.IsNaN(kOut) && !double.IsInfinity(kOut))
                     {
                         __result = (float)kOut;
-                        _lastThresholdBot = owner;
+                        _lastThresholdBotPtr = owner.Pointer;
                         _lastThresholdFrame = frameCount;
                         _lastThresholdVcs = vcs;
-                        _lastThresholdParts = allPartsVision ?? _allPartsVisionRef(__instance);
+                        _lastThresholdParts = allPartsVision ?? __instance._allPartsVision;
                     }
                 }
 
@@ -1216,7 +1199,7 @@ namespace ThatsLit
         }
 
         private static void AccumulatePartVision(
-            Dictionary<BodyPartType, EnemyPartVision> allPartsVision,
+            Il2CppSystem.Collections.Generic.Dictionary<BodyPartType, EnemyPartVision> allPartsVision,
             BodyPartType partType,
             ref float occludedParts,
             ref int occludedUpper,
@@ -1280,8 +1263,8 @@ namespace ThatsLit
         [PatchPrefix]
         public static void PatchPrefix(EnemyPartVision __instance, BotOwner owner, bool onSence, bool onSenceGreen, float deltaTime, ref float visibilityChangeSpeedK)
         {
-            var lastBot = SeenCoefPatch._lastThresholdBot;
-            if (ReferenceEquals(lastBot, null) || !ReferenceEquals(owner, lastBot))
+            IntPtr lastBotPtr = SeenCoefPatch._lastThresholdBotPtr;
+            if (lastBotPtr == IntPtr.Zero || owner == null || owner.Pointer != lastBotPtr)
                 return;
 
             if (!(visibilityChangeSpeedK > 1e-6f) || float.IsNaN(visibilityChangeSpeedK) || float.IsInfinity(visibilityChangeSpeedK))
@@ -1290,7 +1273,7 @@ namespace ThatsLit
             if (deltaTime <= 1e-4f || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime))
                 return;
 
-            if (ReferenceEquals(__instance, null) || !(__instance.HasLineOfSight || onSence || onSenceGreen))
+            if (__instance == null || !(__instance.HasLineOfSight || onSence || onSenceGreen))
                 return;
 
             var thresholdParts = SeenCoefPatch._lastThresholdParts;
@@ -1304,9 +1287,10 @@ namespace ThatsLit
                 return;
 
             bool belongsToTarget = false;
+            IntPtr instancePtr = __instance.Pointer;
             foreach (var kvp in thresholdParts)
             {
-                if (ReferenceEquals(kvp.Value, __instance))
+                if (kvp.Value != null && kvp.Value.Pointer == instancePtr)
                 {
                     belongsToTarget = true;
                     break;

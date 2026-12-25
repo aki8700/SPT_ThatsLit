@@ -1,16 +1,15 @@
 using BepInEx;
-using BepInEx.Bootstrap;
 using BepInEx.Configuration;
+using BepInEx.Unity.IL2CPP;
 using DrakiaXYZ.VersionChecker;
-using SPT.Reflection.Patching;
+using Il2CppInterop.Runtime.Injection;
+using SPTushonka.Reflection.Patching;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using static ThatsLit.AssemblyInfo;
 using ThatsLit.Patches.Vision;
 using UnityEngine;
-using EFT.UI;
 
 namespace ThatsLit
 {
@@ -25,12 +24,12 @@ namespace ThatsLit
         public const string Trademark = "";
         public const string Culture = "";
 
-        public const int TarkovVersion = 40743;
+        public const int TarkovVersion = 48982;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "aki8700-ThatsLit";
-        public const string ModVersion = "1.416.2";
-        public const string SPTGUID = "com.SPT.core";
-        public const string SPTVersion = "4.1.0";
+        public const string ModVersion = "1.500.0";
+        public const string SPTGUID = "com.sptushonka.core";
+        public const string SPTVersion = "5.0.0";
         private static long modVersionComparable;
 
         public static long ModVersionComparable
@@ -55,8 +54,9 @@ namespace ThatsLit
     [BepInDependency("me.sol.sain", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(CometLightingHandoffPatch.CometGuid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("bastudio.updatenotifier", BepInDependency.DependencyFlags.SoftDependency)]
-    public class ThatsLitPlugin : BaseUnityPlugin
+    public class ThatsLitPlugin : BasePlugin
     {
+        internal static ThatsLitPlugin Instance { get; private set; }
         public static bool IsInitialized { get; private set; }
         internal static bool IsBatchMode { get; private set; }
         internal static bool SAINLoaded { get; private set; }
@@ -95,75 +95,65 @@ namespace ThatsLit
             }
         }
 
-        private void Awake()
+        public override void Load()
         {
+            Instance = this;
             IsBatchMode = Application.isBatchMode;
 
-            if (!VersionChecker.CheckEftVersion(Logger, base.Info, Config))
+            if (!VersionChecker.CheckEftVersion(Log, ModName, ModVersion, Config))
             {
-                enabled = false;
-                throw new Exception("Invalid EFT Version");
+                return;
             }
 
             BindConfigs();
             ThatsLitCompat.LoadCompatFiles();
-            if (Chainloader.PluginInfos.ContainsKey("me.sol.sain"))
+            if (IL2CPPChainloader.Instance.Plugins.ContainsKey("me.sol.sain"))
                 SAINLoaded = true;
-            bool cometLoaded = Chainloader.PluginInfos.ContainsKey(CometLightingHandoffPatch.CometGuid);
+            bool cometLoaded = IL2CPPChainloader.Instance.Plugins.ContainsKey(CometLightingHandoffPatch.CometGuid);
             Patches(cometLoaded);
             TryCheckUpdate();
             IsInitialized = true;
+
+            ClassInjector.RegisterTypeInIl2Cpp<ThatsLitGameworld>();
+            ClassInjector.RegisterTypeInIl2Cpp<ThatsLitPlayer>();
+            AddComponent<ThatsLitPluginBehaviour>();
 
             string mode = IsBatchMode ? "Headless" : "Client";
             string integrations = SAINLoaded && cometLoaded ? "SAIN + COMET"
                 : SAINLoaded ? "SAIN"
                 : cometLoaded ? "COMET"
                 : "Standalone";
-            Logger.LogMessage($"Initialized v{ModVersion} ({mode}, {integrations}).");
+            Log.LogMessage($"Initialized v{ModVersion} ({mode}, {integrations}).");
         }
 
-        void Start()
+        internal void VerifySyncInstalled()
         {
-            if (!IsInitialized) return;
-
-            this.StartCoroutine(FikaHelper());
-            IEnumerator FikaHelper()
-            {
-                // Headless (batchmode) has no menu UI: never wait for it nor show toasts.
-                if (IsBatchMode) yield break;
-                var wait = new WaitForSeconds(1f);
-                while (!PreloaderUI.Instantiated || CommonUI.Instance?.MenuScreen?.isActiveAndEnabled != true)
-                    yield return wait;
-
-                if (Chainloader.PluginInfos.ContainsKey("com.fika.core")
+            if (IL2CPPChainloader.Instance.Plugins.ContainsKey("com.fika.core")
                 && EnabledLighting.Value
-                && !Chainloader.PluginInfos.ContainsKey("bastudio.thatslit.sync"))
-                {
-                    string message = "[That's Lit] Fika detected, but That's Lit Sync is not installed. Download the separate That's Lit Sync addon (ThatsLitSync_*_Fika2.4.zip) and extract it into your SPT root folder so lighting and grass concealment sync properly without losing extra FPS per player.";
-                    Utility.SafeWarningNotification(message, EFT.Communications.ENotificationDurationType.Infinite);
-                    Logger.LogError(message);
-                }
+                && !IL2CPPChainloader.Instance.Plugins.ContainsKey("bastudio.thatslit.sync"))
+            {
+                Log.LogWarning("[That's Lit] Fika detected, but That's Lit Sync is not installed. Download the separate That's Lit Sync addon (ThatsLitSync_*_Fika3.0.zip) and extract it into your SPT root folder so lighting and grass concealment sync properly without losing extra FPS per player.");
             }
         }
 
         public void TryCheckUpdate()
         {
             // The upstream .update_notifier tracks the SPT 3.10 line, so comparing against it
-            // would only produce false "update available" warnings for this 4.1 port.
-            // Kept as a guarded no-op-by-default so it can never throw during Awake().
+            // would only produce false "update available" warnings for this 5.0 port.
+            // Kept as a guarded no-op-by-default so it can never throw during Load().
             if (IsBatchMode) return;
             try
             {
-                if (!Chainloader.PluginInfos.TryGetValue("bastudio.updatenotifier", out var pluginInfo) || pluginInfo?.Instance == null)
+                if (!IL2CPPChainloader.Instance.Plugins.TryGetValue("bastudio.updatenotifier", out var pluginInfo) || pluginInfo?.Instance == null)
                 {
-                    Logger.LogDebug("Update Notifier not found.");
+                    Log.LogDebug("Update Notifier not found.");
                     return;
                 }
-                Logger.LogInfo("Update check skipped: no update channel for the SPT 4.1 port.");
+                Log.LogInfo("Update check skipped: no update channel for the SPT 5.0 port.");
             }
             catch (Exception e)
             {
-                Logger.LogWarning($"Update check skipped: {e.Message}");
+                Log.LogWarning($"Update check skipped: {e.Message}");
             }
         }
 
@@ -390,10 +380,9 @@ namespace ThatsLit
                     }
                     catch (Exception rollbackEx)
                     {
-                        Logger.LogWarning($"Failed to roll back patch {enabledCorePatches[i].GetType().Name}: {rollbackEx.Message}");
+                        Log.LogWarning($"Failed to roll back patch {enabledCorePatches[i].GetType().Name}: {rollbackEx.Message}");
                     }
                 }
-                enabled = false;
                 throw;
             }
             if (SAINLoaded)
@@ -403,14 +392,14 @@ namespace ThatsLit
                     if (SainNightHandoffPatch.FindTarget() != null)
                     {
                         new SainNightHandoffPatch().Enable();
-                        Logger.LogMessage("SAIN detected: That's Lit replaces SAIN's night sight delay for the human players it has brightness for.");
+                        Log.LogMessage("SAIN detected: That's Lit replaces SAIN's night sight delay for the human players it has brightness for.");
                     }
                     else
-                        Logger.LogWarning("SAIN detected, but its night sight hook was not found. Darkness may delay detection twice. See the README section Lighting with SAIN.");
+                        Log.LogWarning("SAIN detected, but its night sight hook was not found. Darkness may delay detection twice. See the README section Lighting with SAIN.");
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogWarning($"SAIN detected, but failed to enable SainNightHandoffPatch: {ex.Message}");
+                    Log.LogWarning($"SAIN detected, but failed to enable SainNightHandoffPatch: {ex.Message}");
                 }
 
                 try
@@ -422,12 +411,12 @@ namespace ThatsLit
                     }
                     else
                     {
-                        Logger.LogWarning("SAIN detected, but its aiming delay reset hook was not found.");
+                        Log.LogWarning("SAIN detected, but its aiming delay reset hook was not found.");
                     }
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogWarning($"SAIN detected, but failed to enable SainAimingDelayResetPatch: {ex.Message}");
+                    Log.LogWarning($"SAIN detected, but failed to enable SainAimingDelayResetPatch: {ex.Message}");
                 }
             }
             if (cometLoaded)
@@ -437,19 +426,19 @@ namespace ThatsLit
                     if (CometLightingHandoffPatch.FindTarget() != null)
                     {
                         new CometLightingHandoffPatch().Enable();
-                        Logger.LogMessage("COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.");
+                        Log.LogMessage("COMET detected: That's Lit handles lighting for the human players it samples. COMET keeps lighting for AI targets.");
                     }
                     else
-                        Logger.LogWarning("COMET detected, but its lighting hook was not found. Both mods may delay detection in darkness. See the README section Lighting with COMET.");
+                        Log.LogWarning("COMET detected, but its lighting hook was not found. Both mods may delay detection in darkness. See the README section Lighting with COMET.");
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogWarning($"COMET detected, but failed to enable CometLightingHandoffPatch: {ex.Message}");
+                    Log.LogWarning($"COMET detected, but failed to enable CometLightingHandoffPatch: {ex.Message}");
                 }
             }
         }
 
-        private void Update()
+        internal void Tick()
         {
             if (!IsInitialized) return;
             GameWorldHandler.Update();

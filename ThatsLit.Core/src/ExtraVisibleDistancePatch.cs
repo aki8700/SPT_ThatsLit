@@ -1,5 +1,5 @@
 #define DEBUG_DETAILS
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using HarmonyLib;
 using System.Reflection;
 using UnityEngine;
@@ -17,6 +17,11 @@ namespace ThatsLit
     {
         private static int _cachedFogFrame = -1;
         private static float _cachedFogFactor;
+        private static int _cachedEvalFrame = -1;
+        private static IntPtr _cachedEvalOwnerPtr;
+        private static IntPtr _cachedEvalPersonPtr;
+        private static float _cachedEvalBaseAdd;
+        private static float _cachedEvalExtra;
 
         private static float GetFogFactor()
         {
@@ -34,33 +39,55 @@ namespace ThatsLit
 
         protected override MethodBase GetTargetMethod()
         {
-            // EFT 40743: CheckVisibility(part, ref addVisibility) is gone. The extra sensor distance is now
-            // computed once per enemy per look tick by GetAdditionalSensorDistance and added to VisibleDist
-            // in EnemyPartVision.CheckLineOfSight (VisibleDist + addSensorDistance < magnitude => no LOS).
-            return AccessTools.Method(typeof(EnemyInfo), nameof(EnemyInfo.GetAdditionalSensorDistance));
+            // SPT 5.0.0 (IL2CPP): EnemyInfo.GetAdditionalSensorDistance is [InlinedInto(EnemyInfo.CheckLookEnemy)],
+            // so patching it never fires at runtime. EnemyInfo.CheckLookEnemy passes addSensorDistance directly
+            // into EnemyPartVision.CalculatePartVisibility (CallerCount=2, not inlined, not SharedBody).
+            return AccessTools.Method(typeof(EnemyPartVision), nameof(EnemyPartVision.CalculatePartVisibility));
         }
 
-        [PatchPostfix]
+        [PatchPrefix]
         // SAIN's patches are SPT ModulePatches whose Harmony id is the patch class name, so "me.sol.sain" alone never matched.
         [HarmonyAfter("me.sol.sain", "VisionDistancePatch")]
-        public static void PatchPostfix(EnemyInfo __instance, ref float __result)
+        public static void PatchPrefix(BotOwner owner, EnemyPart enemyPart, ref float addSensorDistance)
         {
-            if (__instance?.Owner?.LookSensor == null) return;
+            if (owner?.LookSensor == null || owner.FlashGrenade?.IsFlashed == true) return;
+            IPlayer person = enemyPart?.EnemyPlayer;
+            if (person == null || person.IsAI) return;
+
+            int frame = Time.frameCount;
+            IntPtr ownerPtr = owner.Pointer;
+            IntPtr personPtr = ((Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)(object)person).Pointer;
+            if (_cachedEvalFrame == frame
+                && _cachedEvalOwnerPtr == ownerPtr
+                && _cachedEvalPersonPtr == personPtr
+                && _cachedEvalBaseAdd == addSensorDistance)
+            {
+                if (_cachedEvalExtra > 0f)
+                    addSensorDistance += _cachedEvalExtra;
+                return;
+            }
+
+            float baseAdd = addSensorDistance;
+            _cachedEvalFrame = frame;
+            _cachedEvalOwnerPtr = ownerPtr;
+            _cachedEvalPersonPtr = personPtr;
+            _cachedEvalBaseAdd = baseAdd;
+            _cachedEvalExtra = 0f;
+
             // Effective sensor distance as used by EnemyPartVision.CheckLineOfSight (VisibleDist + addSensorDistance).
-            // Vanilla returns 1 (or ENEMY_LIGHT_ADD); SAIN (VisionDistancePatch) adds visionDist - VisibleDist, so when SAIN
+            // Vanilla passes 1 (or ENEMY_LIGHT_ADD); SAIN (VisionDistancePatch) adds visionDist - VisibleDist, so when SAIN
             // rejects the enemy (outside its vision cone: modifier 0) the effective distance becomes exactly 1.
             // Never resurrect a distance SAIN has rejected.
-            if (__instance.Person == null || __instance.Person.IsAI) return;
-            float vd = __instance.Owner.LookSensor.VisibleDist;
-            var look = __instance.Owner.Settings?.FileSettings?.Look;
-            var aiData = __instance.Person.AIData;
+            float vd = owner.LookSensor.VisibleDist;
+            var look = owner.Settings?.FileSettings?.Look;
+            var aiData = person.AIData;
             float vanillaBase = (aiData != null && aiData.UsingLight && look != null && vd < look.ENEMY_LIGHT_START_DIST)
                 ? look.ENEMY_LIGHT_ADD
                 : 1f;
             // Separate EFT's vanilla base (1 or ENEMY_LIGHT_ADD) so SAIN's -VisibleDist rejection is still caught when a flashlight is active.
-            float sainEffective = vd + (__result - vanillaBase);
+            float sainEffective = vd + (baseAdd - vanillaBase);
             if (!(sainEffective > 0.5f) || float.IsInfinity(sainEffective)) return;
-            float effectiveDist = vd + __result;
+            float effectiveDist = vd + baseAdd;
             if (float.IsNaN(effectiveDist) || float.IsInfinity(effectiveDist)) return;
 
             ThatsLitPlugin.swExtraVisDis.MaybeResume();
@@ -68,12 +95,12 @@ namespace ThatsLit
             {
                 if (!ThatsLitPlugin.EnabledMod.Value
                  || ThatsLitPlugin.ExtraVisionDistanceScale.Value == 0
-                 || (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(__instance.Owner?.Profile?.Info?.Settings?.Role)))
+                 || (ThatsLitPlugin.PMCOnlyMode.Value && !Utility.IsPMCSpawnType(owner.Profile?.Info?.Settings?.Role)))
                 {
                     return;
                 }
 
-                WildSpawnType spawnType = __instance.Owner?.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault;
+                WildSpawnType spawnType = owner.Profile?.Info?.Settings?.Role ?? WildSpawnType.assault;
                 BotImpactType botImpactType = Utility.GetBotImpactType(spawnType);
                 if ((botImpactType == BotImpactType.BOSS && !ThatsLitPlugin.IncludeBosses.Value)
                  || Utility.IsExcludedSpawnType(spawnType))
@@ -83,7 +110,7 @@ namespace ThatsLit
 
                 float addVisibility = 0f;
                 ThatsLitPlayer player = null;
-                Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(__instance.Person, out player);
+                ThatsLitGameworld.Instance?.AllThatsLitPlayers?.TryGetValue(person, out player);
                 if (player == null)
                 {
                     return;
@@ -91,7 +118,7 @@ namespace ThatsLit
 
 
                 bool isNearest = false;
-                if (player.lastNearest == __instance.Owner)
+                if (player.lastNearest == owner)
                 {
                     isNearest = true;
                     if (player.DebugInfo != null)
@@ -106,7 +133,7 @@ namespace ThatsLit
                 bool thermalActive = false, nvgActive = false;
                 float thermalRange = 0;
 
-                var botNVG = __instance.Owner?.NightVision;
+                var botNVG = owner.NightVision;
                 if (botNVG?.UsingNow == true) // goggles
                 {
                     NightVisionComponent.EMask? mask = botNVG.NightVisionItem?.Template?.Mask;
@@ -117,7 +144,7 @@ namespace ThatsLit
                 }
                 else
                 {
-                    var botPlayer = __instance.Owner.GetPlayer;
+                    var botPlayer = owner.GetPlayer;
                     var pwa = botPlayer != null ? botPlayer.ProceduralWeaponAnimation : null;
                     EFT.InventoryLogic.SightComponent sightMod = pwa != null ? pwa.CurrentAimingMod : null;
                     if (sightMod != null)
@@ -202,7 +229,10 @@ namespace ThatsLit
                 }
 
                 if (addVisibility > 0f && !float.IsNaN(addVisibility) && !float.IsInfinity(addVisibility))
-                    __result += addVisibility;
+                {
+                    _cachedEvalExtra = addVisibility;
+                    addSensorDistance += addVisibility;
+                }
             }
             finally
             {

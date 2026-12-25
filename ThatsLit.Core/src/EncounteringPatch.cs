@@ -1,56 +1,24 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace ThatsLit.Patches.Vision
 {
     public class EncounteringPatch : ModulePatch
     {
-        private static readonly AccessTools.FieldRef<BotAimingData, int> _nextShotMissCountRef
-            = TryCreateFieldRef<BotAimingData, int>("_nextShotMissCount");
-
-        internal static readonly AccessTools.FieldRef<BotAimingData, float> NextAimingDelayRef
-            = TryCreateFieldRef<BotAimingData, float>("_nextAimingDelay");
-
-        private static readonly AccessTools.FieldRef<EnemyInfo, EnemyVision> _enemyVisionRef
-            = TryCreateFieldRef<EnemyInfo, EnemyVision>("_enemyVision");
-        private static readonly AccessTools.FieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>> _allPartsVisionRef
-            = TryCreateFieldRef<EnemyInfo, Dictionary<BodyPartType, EnemyPartVision>>("_allPartsVision");
-
-        private sealed class DelayedAimingMark
-        {
-            private int _active = 1;
-
-            public DelayedAimingMark()
-            {
-                Interlocked.Increment(ref _delayedAimingCount);
-            }
-
-            public bool TryConsume()
-            {
-                if (Interlocked.Exchange(ref _active, 0) != 0)
-                {
-                    Interlocked.Decrement(ref _delayedAimingCount);
-                    return true;
-                }
-                return false;
-            }
-
-            ~DelayedAimingMark()
-            {
-                TryConsume();
-            }
-        }
-
-        private static readonly ConditionalWeakTable<BotAimingData, DelayedAimingMark> _delayedAimings
-            = new ConditionalWeakTable<BotAimingData, DelayedAimingMark>();
+        private const int DelayedAimingPruneThreshold = 64;
+        private const float DelayedAimingStaleAgeSec = 60f;
+        private static readonly object _delayedAimingsLock = new object();
+        private static readonly Dictionary<IntPtr, float> _delayedAimings
+            = new Dictionary<IntPtr, float>(DelayedAimingPruneThreshold);
+        private static readonly List<IntPtr> _staleDelayedKeys = new List<IntPtr>(DelayedAimingPruneThreshold);
+        private static float _lastDelayedAimingTime;
         private static int _delayedAimingCount;
 
         private const int ThrottlerPruneThreshold = 256;
@@ -59,22 +27,17 @@ namespace ThatsLit.Patches.Vision
         private static float _lastThrottlerPruneTime;
         private static readonly List<string> _staleThrottlerKeys = new List<string>(64);
 
-        private static AccessTools.FieldRef<TOwner, TField> TryCreateFieldRef<TOwner, TField>(string fieldName)
+        internal static void ResetRaidState()
         {
-            try
+            lock (_delayedAimingsLock)
             {
-                if (AccessTools.Field(typeof(TOwner), fieldName) == null)
-                {
-                    ThatsLit.Logger.LogWarning($"[That's Lit] {typeof(TOwner).Name}.{fieldName} field not found; related hook disabled.");
-                    return null;
-                }
-                return AccessTools.FieldRefAccess<TOwner, TField>(fieldName);
+                _delayedAimings.Clear();
+                _staleDelayedKeys.Clear();
+                _lastDelayedAimingTime = 0f;
+                Volatile.Write(ref _delayedAimingCount, 0);
             }
-            catch (Exception ex)
-            {
-                ThatsLit.Logger.LogWarning($"[That's Lit] Failed to bind {typeof(TOwner).Name}.{fieldName}: {ex.Message}");
-                return null;
-            }
+            _lastThrottlerPruneTime = 0f;
+            _staleThrottlerKeys.Clear();
         }
 
         private static bool IsFinite(Vector3 v)
@@ -113,8 +76,29 @@ namespace ThatsLit.Patches.Vision
         {
             if (aiming == null)
                 return;
-            if (!_delayedAimings.TryGetValue(aiming, out _))
-                _delayedAimings.GetValue(aiming, _ => new DelayedAimingMark());
+            float now = Time.time;
+            lock (_delayedAimingsLock)
+            {
+                if (now < _lastDelayedAimingTime)
+                    _delayedAimings.Clear();
+                _lastDelayedAimingTime = now;
+
+                if (_delayedAimings.Count > DelayedAimingPruneThreshold)
+                {
+                    _staleDelayedKeys.Clear();
+                    foreach (var kv in _delayedAimings)
+                    {
+                        if (now - kv.Value > DelayedAimingStaleAgeSec)
+                            _staleDelayedKeys.Add(kv.Key);
+                    }
+                    for (int i = 0; i < _staleDelayedKeys.Count; i++)
+                        _delayedAimings.Remove(_staleDelayedKeys[i]);
+                    _staleDelayedKeys.Clear();
+                }
+
+                _delayedAimings[aiming.Pointer] = now;
+                Volatile.Write(ref _delayedAimingCount, _delayedAimings.Count);
+            }
         }
 
         internal static bool ConsumeDelayedAimingMark(BotAimingData aiming)
@@ -122,11 +106,13 @@ namespace ThatsLit.Patches.Vision
             if (aiming == null || Volatile.Read(ref _delayedAimingCount) <= 0)
                 return false;
 
-            if (!_delayedAimings.TryGetValue(aiming, out var mark))
-                return false;
-
-            _delayedAimings.Remove(aiming);
-            return mark.TryConsume();
+            lock (_delayedAimingsLock)
+            {
+                bool removed = _delayedAimings.Remove(aiming.Pointer);
+                if (removed)
+                    Volatile.Write(ref _delayedAimingCount, _delayedAimings.Count);
+                return removed;
+            }
         }
 
         /// <summary>
@@ -137,7 +123,7 @@ namespace ThatsLit.Patches.Vision
         /// </summary>
         private static void SuppressCancelledVision(EnemyInfo enemyInfo)
         {
-            var ev = _enemyVisionRef != null ? _enemyVisionRef(enemyInfo) : null;
+            var ev = enemyInfo._enemyVision;
             if (ev != null)
             {
                 ev.VisibleType = EEnemyPartVisibleType.NotVisible; // setter also sets Visible = false
@@ -145,7 +131,7 @@ namespace ThatsLit.Patches.Vision
             }
             enemyInfo.SetCanShoot(false);
 
-            var parts = _allPartsVisionRef != null ? _allPartsVisionRef(enemyInfo) : null;
+            var parts = enemyInfo._allPartsVision;
             if (parts == null) return;
             foreach (var pv in parts.Values)
             {
@@ -161,7 +147,8 @@ namespace ThatsLit.Patches.Vision
         {
             if (aim == null || minMiss <= 0)
                 return;
-            if (aim is BotAimingData bad && _nextShotMissCountRef != null && _nextShotMissCountRef(bad) >= minMiss)
+            var bad = aim.TryCast<BotAimingData>();
+            if (bad != null && bad._nextShotMissCount >= minMiss)
                 return;
             aim.NextShotMiss(minMiss);
         }
@@ -170,9 +157,10 @@ namespace ThatsLit.Patches.Vision
         {
             if (aim == null || float.IsNaN(minDelay) || float.IsInfinity(minDelay) || minDelay <= 0f)
                 return;
-            if (aim is BotAimingData bad)
+            var bad = aim.TryCast<BotAimingData>();
+            if (bad != null)
             {
-                if (NextAimingDelayRef != null && NextAimingDelayRef(bad) >= minDelay)
+                if (bad._nextAimingDelay >= minDelay)
                     return;
                 aim.SetNextAimingDelay(minDelay);
                 if (ThatsLitPlugin.SAINLoaded && SainAimingDelayResetPatch.IsEnabled)
@@ -215,7 +203,7 @@ namespace ThatsLit.Patches.Vision
             if (person == null || owner == null)
                 return true;
 
-            var gameworld = Singleton<ThatsLitGameworld>.Instance;
+            var gameworld = ThatsLitGameworld.Instance;
             ThatsLitPlayer player = null;
             if (gameworld?.AllThatsLitPlayers == null
              || !gameworld.AllThatsLitPlayers.TryGetValue(person, out player)
@@ -361,7 +349,7 @@ namespace ThatsLit.Patches.Vision
                 float delayThresholdJitter = UnityEngine.Random.Range(-1f, 1f);
                 float delayAimChance = 0.5f * Mathf.InverseLerp(0f, 9f + delayThresholdJitter * 5f, sinceLastSeen)
                                      + 0.5f * Mathf.InverseLerp(0f, 5f, knownPosDelta);
-                if (owner.Memory?.GoalEnemy?.Person == player.Player as IPlayer)
+                if (Utility.SameIl2CppObject(owner.Memory?.GoalEnemy?.Person, player.Player))
                     delayAimChance *= 0.65f;
 
                 float playerVelocityMag = player.Player != null ? player.Player.Velocity.magnitude : 0f;
@@ -448,11 +436,8 @@ namespace ThatsLit.Patches.Vision
 
     internal class SainAimingDelayResetPatch : ModulePatch
     {
-        internal static bool CanEnable => EncounteringPatch.NextAimingDelayRef != null;
+        internal static bool CanEnable => true;
         internal static bool IsEnabled { get; set; }
-
-        private static readonly AccessTools.FieldRef<BotAimingData, float> _nextAimingDelayRef
-            = EncounteringPatch.NextAimingDelayRef;
 
         protected override MethodBase GetTargetMethod()
         {
@@ -465,12 +450,12 @@ namespace ThatsLit.Patches.Vision
         [HarmonyPriority(Priority.Low)]
         public static void PatchPostfix(BotAimingData __instance)
         {
-            if (!ThatsLitPlugin.SAINLoaded || __instance == null || _nextAimingDelayRef == null)
+            if (!ThatsLitPlugin.SAINLoaded || __instance == null)
                 return;
             if (!EncounteringPatch.ConsumeDelayedAimingMark(__instance))
                 return;
 
-            _nextAimingDelayRef(__instance) = 0f;
+            __instance._nextAimingDelay = 0f;
         }
     }
 }

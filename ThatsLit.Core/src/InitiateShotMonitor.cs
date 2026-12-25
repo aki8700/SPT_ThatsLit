@@ -1,4 +1,4 @@
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using HarmonyLib;
 using System.Reflection;
 using UnityEngine;
@@ -15,11 +15,12 @@ namespace ThatsLit.Patches.Vision
         }
 
         [PatchPostfix]
-        public static void PatchPostfix(Player.FirearmController __instance, Vector3 shotDirection, Player ____player)
+        public static void PatchPostfix(Player.FirearmController __instance, Vector3 shotDirection)
         {
             if (!ThatsLitPlugin.EnabledMod.Value)
                 return;
-            if (____player == null || ____player.IsAI)
+            Player ownerPlayer = __instance?._player;
+            if (ownerPlayer == null || ownerPlayer.IsAI)
                 return;
 
             float sqrMag = shotDirection.sqrMagnitude;
@@ -27,7 +28,7 @@ namespace ThatsLit.Patches.Vision
                 return;
 
             ThatsLitPlayer player = null;
-            Singleton<ThatsLitGameworld>.Instance?.AllThatsLitPlayers?.TryGetValue(____player, out player);
+            ThatsLitGameworld.Instance?.AllThatsLitPlayers?.TryGetValue(ownerPlayer, out player);
             if (player == null)
                 return;
 

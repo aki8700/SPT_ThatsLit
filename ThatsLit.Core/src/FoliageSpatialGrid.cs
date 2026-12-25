@@ -180,7 +180,7 @@ namespace ThatsLit
                     return null;
 
                 // Vanilla UpdateFoliageScore skips TerrainCollider when scoring; it cannot contribute score on its own.
-                if (c is TerrainCollider) continue;
+                if (c.TryCast<TerrainCollider>() != null) continue;
 
                 // Compute a mathematically conservative 3D world AABB (works even if inactive, rotated, negative-scaled, or sheared).
                 // Empty MeshColliders (sharedMesh == null) have no geometry and are skipped; unknown inactive colliders fall back to PhysX.
@@ -356,7 +356,11 @@ namespace ThatsLit
                 }
             }
 
-            if (c is SphereCollider sc)
+            SphereCollider sc;
+            BoxCollider bc;
+            CapsuleCollider cc;
+            MeshCollider mc;
+            if ((sc = c.TryCast<SphereCollider>()) != null)
             {
                 Matrix4x4 m = t.localToWorldMatrix;
                 Vector3 center = m.MultiplyPoint3x4(sc.center);
@@ -368,7 +372,7 @@ namespace ThatsLit
                 boundsMin = center - ext;
                 boundsMax = center + ext;
             }
-            else if (c is BoxCollider bc)
+            else if ((bc = c.TryCast<BoxCollider>()) != null)
             {
                 Matrix4x4 m = t.localToWorldMatrix;
                 Bounds b = TransformLocalBox(bc.center, new Vector3(Mathf.Abs(bc.size.x), Mathf.Abs(bc.size.y), Mathf.Abs(bc.size.z)) * 0.5f, m);
@@ -377,7 +381,7 @@ namespace ThatsLit
                 boundsMin = b.min;
                 boundsMax = b.max;
             }
-            else if (c is CapsuleCollider cc)
+            else if ((cc = c.TryCast<CapsuleCollider>()) != null)
             {
                 Matrix4x4 m = t.localToWorldMatrix;
                 Vector3 center = m.MultiplyPoint3x4(cc.center);
@@ -390,7 +394,7 @@ namespace ThatsLit
                 boundsMin = center - ext;
                 boundsMax = center + ext;
             }
-            else if (c is MeshCollider mc)
+            else if ((mc = c.TryCast<MeshCollider>()) != null)
             {
                 Mesh sharedMesh = mc.sharedMesh;
                 if (sharedMesh == null)

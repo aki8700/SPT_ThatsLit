@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using EFT.InventoryLogic;
@@ -196,7 +197,7 @@ namespace ThatsLit
             if (snap.Scopes.Count > 0 && snap.Scopes.TryGetValue(templateId, out var listed))
                 return listed?.ResolveTemplate(snap.ScopeTemplates);
 
-            if (item.Template?.ParentId == SpecialScopeParentId)
+            if (item.Template?.ParentId.ToString() == SpecialScopeParentId)
                 ReportUnlisted(item, templateId, "special scope, no night vision or thermal effect");
             return null;
         }
@@ -302,7 +303,7 @@ namespace ThatsLit
                         CompatFile file;
                         try
                         {
-                            file = Newtonsoft.Json.JsonConvert.DeserializeObject<CompatFile>(File.ReadAllText(path));
+                            file = JsonSerializer.Deserialize<CompatFile>(File.ReadAllText(path), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                         }
                         catch (Exception ex)
                         {

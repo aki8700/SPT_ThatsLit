@@ -261,6 +261,15 @@ namespace ThatsLit
         /// Body of the former GetAllItems() loop, for a single item. ExtraDevices take precedence over the item's LightComponent;
         /// children are visited regardless (GetAllItems flattens the tree).
         /// </summary>
+        internal static bool SameIl2CppObject(object a, object b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a is Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase ia
+                && b is Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase ib)
+                return ia.Pointer == ib.Pointer;
+            return false;
+        }
+
         static void AccumulateDevice(Item it, ThatsLitCompat.CompatSnapshot snap, ref ThatsLitCompat.DeviceMode result)
         {
             string templateId = it?.StringTemplateId;
@@ -268,7 +277,8 @@ namespace ThatsLit
 
             if (snap.TryResolveExtraDevice(templateId, out var extraTemplate))
             {
-                if (it is EFT.InventoryLogic.SightMod sightMod)
+                var sightMod = it.TryCast<EFT.InventoryLogic.SightMod>();
+                if (sightMod != null)
                 {
                     result = ThatsLitCompat.DeviceMode.MergeMax(result, extraTemplate.SafeGetMode(sightMod.Sight?.SelectedScopeMode ?? 0));
                 }
@@ -290,39 +300,6 @@ namespace ThatsLit
             result = ThatsLitCompat.DeviceMode.MergeMax(result, mode);
         }
 
-        /// <summary>
-        /// How a ContainerCollection type enumerates its Containers (decided by which class declares the Containers override,
-        /// verified against Assembly-CSharp: CompoundItem = Slots then Grids; Weapon = Slots, Grids, Chambers;
-        /// Magazine / AmmoBox = Cartridges). Any other override (Launcher, CylinderMagazine, SortingTable, unknown) uses the
-        /// generic path, which enumerates Containers/Items exactly like GetAllItems (allocating, but exact).
-        /// </summary>
-        enum ContainerLayout : byte { Generic, Compound, Weapon, Magazine, AmmoBox }
-        static readonly ConcurrentDictionary<Type, ContainerLayout> containerLayouts = new ConcurrentDictionary<Type, ContainerLayout>();
-        static readonly Func<Type, ContainerLayout> resolveContainerLayoutFunc = ResolveContainerLayout;
-
-        static ContainerLayout GetContainerLayout(Type type)
-        {
-            if (containerLayouts.TryGetValue(type, out var layout))
-                return layout;
-            return containerLayouts.GetOrAdd(type, resolveContainerLayoutFunc);
-        }
-
-        static ContainerLayout ResolveContainerLayout(Type type)
-        {
-            try
-            {
-                Type declaring = type.GetMethod("get_Containers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)?.DeclaringType;
-                if (declaring == typeof(CompoundItem)) return ContainerLayout.Compound;
-                if (declaring == typeof(Weapon)) return ContainerLayout.Weapon;
-                if (declaring == typeof(Magazine)) return ContainerLayout.Magazine;
-                if (declaring == typeof(AmmoBox)) return ContainerLayout.AmmoBox;
-            }
-            catch (Exception)
-            {
-            }
-            return ContainerLayout.Generic;
-        }
-
         const int MaxContainerDepth = 32;
 
         // Zero-iterator equivalent of `foreach (var it in item.GetAllItems())` (EFT.InventoryLogic.ItemExtensions):
@@ -331,42 +308,44 @@ namespace ThatsLit
         {
             if (it == null || depth > MaxContainerDepth) return;
             AccumulateDevice(it, snap, ref result);
-            if (!(it is ContainerCollection collection)) return;
+            var collection = it.TryCast<ContainerCollection>();
+            if (collection == null) return;
+            if (collection.TryCast<Magazine>() != null || collection.TryCast<AmmoBox>() != null)
+                return;
 
             int nextDepth = depth + 1;
-            switch (GetContainerLayout(collection.GetType()))
+            var il2cppType = collection.GetIl2CppType();
+            if (il2cppType.Equals(Il2CppInterop.Runtime.Il2CppType.Of<Weapon>()))
             {
-                case ContainerLayout.Compound:
+                var weapon = collection.TryCast<Weapon>();
+                if (weapon != null)
                 {
-                    var compound = (CompoundItem)collection;
-                    CollectDevicesInSlots(compound.Slots, snap, ref result, nextDepth);
-                    CollectDevicesInGrids(compound.Grids, snap, ref result, nextDepth);
-                    break;
-                }
-                case ContainerLayout.Weapon:
-                {
-                    var weapon = (Weapon)collection;
                     CollectDevicesInSlots(weapon.Slots, snap, ref result, nextDepth);
                     CollectDevicesInGrids(weapon.Grids, snap, ref result, nextDepth);
-                    break;
+                    return;
                 }
-                case ContainerLayout.Magazine:
-                case ContainerLayout.AmmoBox:
-                    // Ammo stacks cannot carry shining devices; skip Cartridges traversal.
-                    break;
-                default:
-                    var containers = collection.Containers;
-                    if (containers != null)
-                    {
-                        foreach (EFT.InventoryLogic.IContainer container in containers)
-                        {
-                            var items = container?.Items;
-                            if (items == null) continue;
-                            foreach (Item child in items)
-                                CollectDevices(child, snap, ref result, nextDepth);
-                        }
-                    }
-                    break;
+            }
+            else if (il2cppType.Equals(Il2CppInterop.Runtime.Il2CppType.Of<CompoundItem>()))
+            {
+                var compound = collection.TryCast<CompoundItem>();
+                if (compound != null)
+                {
+                    CollectDevicesInSlots(compound.Slots, snap, ref result, nextDepth);
+                    CollectDevicesInGrids(compound.Grids, snap, ref result, nextDepth);
+                    return;
+                }
+            }
+
+            var containers = collection.Containers;
+            if (containers != null)
+            {
+                foreach (EFT.InventoryLogic.IContainer container in containers)
+                {
+                    var items = container?.Items;
+                    if (items == null) continue;
+                    foreach (Item child in items)
+                        CollectDevices(child, snap, ref result, nextDepth);
+                }
             }
         }
 
@@ -400,7 +379,7 @@ namespace ThatsLit
 
             var snap = ThatsLitCompat.CaptureSnapshot();
             var activeSlot = player.ActiveSlot;
-            Weapon activeWeapon = activeSlot?.ContainedItem as Weapon;
+            Weapon activeWeapon = activeSlot?.ContainedItem?.TryCast<Weapon>();
             ThatsLitCompat.DeviceMode mode = default;
             CollectDevices(activeWeapon, snap, ref mode, 0);
             ThatsLitCompat.DeviceMode modeSub = default;
@@ -871,7 +850,7 @@ namespace ThatsLit
                 if (field.IsInitOnly || field.IsLiteral) continue;
                 field.SetValue(copy, field.GetValue(original));
             }
-            return copy as T;
+            try { return (T)copy; } catch (InvalidCastException) { return default; }
         }
 
         internal static float GetPoseFactor(float currentPoseLevel, float maxPoseLevel, bool isInPronePose)

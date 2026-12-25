@@ -23,6 +23,8 @@ namespace ThatsLit
     // ! Could breaks Vision check?
     public class ThatsLitPlayer : MonoBehaviour
     {
+        public ThatsLitPlayer(IntPtr ptr) : base(ptr) { }
+
         public const int DEBUG_INTERVAL = 19;
         public static bool IsDebugSampleFrame { get => ThatsLitPlugin.DebugInfo.Value && Time.frameCount % DEBUG_INTERVAL == 0; }
         readonly int RESOLUTION = 32 * ThatsLitPlugin.ResLevel.Value;
@@ -30,7 +32,6 @@ namespace ThatsLit
         public CustomRenderTexture rt;
         Texture slowRT;
         public Camera cam, envCam;
-        Unity.Collections.NativeArray<Color32> observed;
         public RawImage display;
         public PlayerDebugInfo DebugInfo { get; internal set; }
         public LightAndLaserState LightAndLaserState { get; internal set; }
@@ -172,21 +173,22 @@ namespace ThatsLit
                 newPrefab.targetTexture = null;
                 UnityEngine.Object.DontDestroyOnLoad(newPrefab.gameObject);
                 foreach (var c in newPrefab.gameObject.GetComponents<MonoBehaviour>())
-                switch (c) {
-                    case VolumetricLightRenderer volumetricLightRenderer:
-                        if (wantVolumetric) volumetricLightRenderer.IsOptic = false;
+                {
+                    var volumetricLightRenderer = c.TryCast<VolumetricLightRenderer>();
+                    if (volumetricLightRenderer != null)
+                    {
+                        if (wantVolumetric)
+                            volumetricLightRenderer.IsOptic = false;
                         else
                         {
                             volumetricLightRenderer.enabled = false;
                             MonoBehaviour.Destroy(c);
                         }
-                        break;
-                    case AreaLightManager areaLightManager:
+                    }
+                    else
+                    {
                         MonoBehaviour.Destroy(c);
-                        break;
-                    default:
-                        MonoBehaviour.Destroy(c);
-                        break;
+                    }
                 }
                 newPrefab.clearFlags = CameraClearFlags.SolidColor;
                 newPrefab.backgroundColor = new Color (0, 0, 0, 0);
@@ -312,15 +314,10 @@ namespace ThatsLit
         // Tracks the DebugTexture.SettingChanged subscription so DisableBrightness() (called every frame while the mod is
         // disabled) does not allocate a new delegate per frame for a no-op unsubscribe.
         bool _debugTextureSubscribed;
-        void DisposeObserved()
-        {
-            PlayerLitScoreProfile?.CountingJobHandle.Complete();
-            if (observed.IsCreated) { observed.Dispose(); observed = default; }
-        }
         internal void DisableBrightness ()
         {
             _readbackGeneration++;
-            DisposeObserved();
+            _readbackInFlight = false;
             ResetCameraCacheState();
             if (cam) cam.enabled = false;
             if (display) display.enabled = false;
@@ -361,7 +358,7 @@ namespace ThatsLit
             if (toggle)
             {
                 _readbackGeneration++;
-                DisposeObserved();
+                _readbackInFlight = false;
                 ResetCameraCacheState();
                 PlayerLitScoreProfile.DisposeBuffers(); // A proxy never counts pixels locally
                 PlayerLitScoreProfile.frame0 = default;
@@ -581,7 +578,8 @@ namespace ThatsLit
                 // Remember that proxies also have a PlayerLitScoreProfile
 
                 // 1. Always read back the previously rendered frame before deciding whether to render again.
-                if (gquReq.done && _hasUnreadRender)
+                bool readbackDone = !_readbackInFlight || gquReq.done;
+                if (readbackDone && _hasUnreadRender)
                 {
                     _hasUnreadRender = false;
                     if (ThatsLitPlugin.DebugTexture.Value
@@ -593,10 +591,20 @@ namespace ThatsLit
                         Graphics.CopyTexture(rt, slowRT);
                         _nextDebugCopyTime = Time.time + 0.5f;
                     }
-                    if (_readbackCallback == null) _readbackCallback = OnReadbackComplete;
+                    if (_readbackCallback == null)
+                        _readbackCallback = (Action<AsyncGPUReadbackRequest>)OnReadbackComplete;
                     _pendingReadbackGen = _readbackGeneration;
                     _pendingReadbackAngle = _renderedAngleIndex;
-                    gquReq = AsyncGPUReadback.Request(rt, 0, _readbackCallback);
+                    _readbackInFlight = true;
+                    try
+                    {
+                        gquReq = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, _readbackCallback);
+                    }
+                    catch
+                    {
+                        _readbackInFlight = false;
+                        throw;
+                    }
                 }
 
                 // 2. Dynamic 6-angle camera scheduling: reuse cached 6-angle pixel counts on skipped frames
@@ -608,7 +616,7 @@ namespace ThatsLit
 
                 if (ThatsLitPlugin.EnabledLighting.Value)
                 {
-                    bool readbackSlotFree = !_hasUnreadRender && gquReq.done;
+                    bool readbackSlotFree = !_hasUnreadRender && (!_readbackInFlight || gquReq.done);
                     if (!useThrottling)
                     {
                         shouldRender = readbackSlotFree;
@@ -872,7 +880,7 @@ namespace ThatsLit
                     ThatsLitGameworld.SingleIdThrottler throttler;
                     gameworld.singleIdThrottlers.TryGetValue(lastNearest.ProfileId, out throttler);
 
-                    if (ReferenceEquals(nearestBotGoalEnemy?.Person, Player)
+                    if (Utility.SameIl2CppObject(nearestBotGoalEnemy?.Person, Player)
                      && nearestBotGoalEnemy?.HaveSeen == true
                      && Time.time - throttler.lastForceLook > 1f
                      && lastNearest.Mover.IsMoving == true && nearestBotPlayer.IsSprintEnabled == false
@@ -891,7 +899,7 @@ namespace ThatsLit
                         return;
                     }
 
-                    if (ReferenceEquals(nearestBotGoalEnemy?.Person, Player)
+                    if (Utility.SameIl2CppObject(nearestBotGoalEnemy?.Person, Player)
                      && nearestBotGoalEnemy?.HaveSeen == true
                      && Time.time - nearestBotGoalEnemy.TimeLastSeen < 10f
                      && lastNearest.Mover.IsMoving == true && !nearestBotPlayer.IsSprintEnabled
@@ -926,7 +934,7 @@ namespace ThatsLit
                     Vector3 botHeadPos = botHeadPart.Position;
                     if (flashLightHit.collider != null
                      && Time.time - throttler.lastForceLook > 1f
-                     && (ReferenceEquals(nearestBotGoalEnemy?.Person, Player) || nearestBotGoalEnemy == null)
+                     && (Utility.SameIl2CppObject(nearestBotGoalEnemy?.Person, Player) || nearestBotGoalEnemy == null)
                     //  && lastNearest.Steering.SteeringMode == EBotSteering.ToMovingDirection
                      && Vector3.Angle(lastNearest.LookDirection, flashLightHit.normal) > 90f
                      && Vector3.Angle(lastNearest.LookDirection, flashLightHit.point - botHeadPos) < 90f
@@ -1039,39 +1047,41 @@ namespace ThatsLit
 
 
         }
-        Action<AsyncGPUReadbackRequest> _readbackCallback;
+        Il2CppSystem.Action<AsyncGPUReadbackRequest> _readbackCallback;
         bool _destroyed;
+        bool _readbackInFlight;
         int _readbackGeneration;
         int _pendingReadbackGen;
         void OnReadbackComplete (AsyncGPUReadbackRequest req)
         {
+            if (_pendingReadbackGen == _readbackGeneration)
+                _readbackInFlight = false;
+
             // Stale callbacks (component destroyed, brightness disabled, re-enabled, or switched to proxy while the readback was in flight)
             // are dropped so an old frame can never feed a new profile.
             if (_destroyed || req.hasError || _pendingReadbackGen != _readbackGeneration)
             {
-                DisposeObserved();
                 return;
             }
             var profile = PlayerLitScoreProfile;
             if (profile == null || profile.IsProxy)
             {
-                DisposeObserved();
                 return;
             }
 
             ThatsLitPlugin.swScoreCalc.MaybeResume();
             try
             {
-                profile.CountingJobHandle.Complete();
-                var src = req.GetData<Color32>();
-                if (!observed.IsCreated || observed.Length != src.Length)
-                {
-                    if (observed.IsCreated) observed.Dispose();
-                    observed = new Unity.Collections.NativeArray<Color32>(src.Length, Unity.Collections.Allocator.Persistent, Unity.Collections.NativeArrayOptions.UninitializedMemory);
-                }
-                Unity.Collections.NativeArray<Color32>.Copy(src, observed);
+                IntPtr dataPtr = req.GetDataRaw(0);
+                int dataSize = req.layerDataSize;
+                int pixelCount = dataSize / 4; // TextureFormat.RGBA32 -> 4 bytes per Color32
+                if (dataPtr == IntPtr.Zero || pixelCount <= 0)
+                    return;
                 profile.pendingCountAngleIndex = _pendingReadbackAngle;
-                gameworld?.ScoreCalculator?.PreCalculate(profile, observed, Utility.GetInGameDayTime());
+                unsafe
+                {
+                    gameworld?.ScoreCalculator?.PreCalculate(profile, new ReadOnlySpan<Color32>((void*)dataPtr, pixelCount), Utility.GetInGameDayTime());
+                }
             }
             finally
             {
@@ -1132,7 +1142,8 @@ namespace ThatsLit
             {
                 return;
             }
-            if (Player.HandsController is Player.FirearmController fc && fc != null)
+            var fc = Player.HandsController.TryCast<Player.FirearmController>();
+            if (fc != null)
             {
                 var ray = new Ray(fc.FireportPosition, fc.WeaponDirection + UnityEngine.Random.insideUnitSphere / 7.5f);
                 Physics.Raycast(ray, out flashLightHit, 20, ambienceRaycastMask);
@@ -1145,7 +1156,7 @@ namespace ThatsLit
 
         private bool IsGlassCollider(Collider hitCollider)
         {
-            if (hitCollider == null || hitCollider is TerrainCollider) return false;
+            if (hitCollider == null || hitCollider.TryCast<TerrainCollider>() != null) return false;
             int colliderId = hitCollider.GetInstanceID();
             if (!_glassColliderCache.TryGetValue(colliderId, out bool isGlass))
             {
@@ -1270,7 +1281,7 @@ namespace ThatsLit
         private void OnDisable()
         {
             _readbackGeneration++;
-            DisposeObserved();
+            _readbackInFlight = false;
             ResetCameraCacheState();
             if (cam) cam.enabled = false;
             if (display) display.enabled = false;
@@ -1287,9 +1298,9 @@ namespace ThatsLit
             _destroyed = true;
             _readbackGeneration++;
             _glassColliderCache.Clear();
-            if (!gquReq.done) gquReq.WaitForCompletion();
+            if (_readbackInFlight && !gquReq.done) gquReq.WaitForCompletion();
+            _readbackInFlight = false;
             // Always release the persistent pixel-count buffers (a proxy-requested profile survives DisableBrightness()).
-            DisposeObserved();
             PlayerLitScoreProfile?.DisposeBuffers();
             DisableBrightness();
             PlayerLitScoreProfile = null;
@@ -1307,7 +1318,7 @@ namespace ThatsLit
             }
             if (rt) { rt.Release(); UnityEngine.Object.Destroy(rt); rt = null; }
             if (slowRT) { UnityEngine.Object.Destroy(slowRT); slowRT = null; }
-            if (gameworld != null && ReferenceEquals(gameworld.MainThatsLitPlayer, this)) gameworld.MainThatsLitPlayer = null;
+            if (gameworld != null && Utility.SameIl2CppObject(gameworld.MainThatsLitPlayer, this)) gameworld.MainThatsLitPlayer = null;
             if (gameworld?.AllThatsLitPlayers != null && !ReferenceEquals(Player, null)) gameworld.AllThatsLitPlayers.Remove(Player);
         }
         float litFactorSample, ambScoreSample;

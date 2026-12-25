@@ -2,9 +2,6 @@ using System;
 using BepInEx.Logging;
 using Comfort.Common;
 using EFT;
-using Unity.Collections;
-using Unity.Jobs;
-using Unity.Jobs.LowLevel.Unsafe;
 using UnityEngine;
 
 // === SCORE CALIBRATION TARGET EXAMPLE===
@@ -53,10 +50,10 @@ namespace ThatsLit
         protected internal virtual void OnGUI (PlayerLitScoreProfile player, bool layout = false) {
         }
 
-        public void PreCalculate (PlayerLitScoreProfile player, Unity.Collections.NativeArray<Color32> tex, float time)
+        public void PreCalculate (PlayerLitScoreProfile player, ReadOnlySpan<Color32> pixels, float time)
         {
             GetThresholds(time, out float thS, out float thH, out float thHM, out float thM, out float thML, out float thL);
-            StartCountPixels(player, tex, thS, thH, thHM, thM, thML, thL);
+            CountPixels(player, pixels, thS, thH, thHM, thM, thML, thL);
         }
         
         public virtual float CalculateMultiFrameScore (float cloud, float fog, float rain, ThatsLitGameworld gameWorld, PlayerLitScoreProfile player, float time, string locationId)
@@ -382,26 +379,55 @@ namespace ThatsLit
                  + pxD * sD);
         }
 
-        protected void StartCountPixels(PlayerLitScoreProfile player, NativeArray<Color32> tex, float thresholdShine, float thresholdHigh, float thresholdHighMid, float thresholdMid, float thresholdMidLow, float thresholdLow)
+        protected void CountPixels(PlayerLitScoreProfile player, ReadOnlySpan<Color32> tex, float thS, float thH, float thHM, float thM, float thML, float thL)
         {
-            if (player == null || !tex.IsCreated) return;
+            if (player == null || tex.IsEmpty) return;
 
-            // Persistent buffers: completes any in-flight count first and lazily allocates counted/lum.
-            player.PrepareBuffers();
-
-            player.PixelCountingJob = new PlayerLitScoreProfile.CountPixelsJob()
+            const float Inv765 = 1f / 765f;
+            int pxS = 0, pxH = 0, pxHM = 0, pxM = 0, pxML = 0, pxL = 0, pxD = 0, valid = 0;
+            float totalLum = 0f, totalLumNonDark = 0f;
+            for (int i = 0; i < tex.Length; i++)
             {
-                tex = tex,
-                counted = player.persistentCounted,
-                lum = player.persistentLum,
-                thS = thresholdShine,
-                thH = thresholdHigh,
-                thHM = thresholdHighMid,
-                thM = thresholdMid,
-                thML = thresholdMidLow,
-                thL = thresholdLow
+                Color32 c = tex[i];
+                // Exact byte equivalent of (c == Color.white || c.a <= 0.5f) without the Color32 -> Color conversion:
+                // Color == is approximate (sqr diff < 1e-10) but 8-bit channels differ by >= 1/255, so only RGBA 255 matches.
+                if (c.a <= 127 || (c.r & c.g & c.b & c.a) == 255)
+                    continue;
+
+                float pxLum = (c.r + c.g + c.b) * Inv765;
+                totalLum += pxLum;
+                if (pxLum < thL)
+                {
+                    pxD++;
+                }
+                else
+                {
+                    totalLumNonDark += pxLum;
+                    if (pxLum >= thS) pxS++;
+                    else if (pxLum >= thH) pxH++;
+                    else if (pxLum >= thHM) pxHM++;
+                    else if (pxLum >= thM) pxM++;
+                    else if (pxLum >= thML) pxML++;
+                    else if (pxLum >= thL) pxL++;
+                }
+
+                valid++;
+            }
+
+            player.pendingSample = new PlayerLitScoreProfile.CachedPixelSample
+            {
+                shine = pxS,
+                high = pxH,
+                highMid = pxHM,
+                mid = pxM,
+                midLow = pxML,
+                low = pxL,
+                dark = pxD,
+                valid = valid,
+                lum = totalLum,
+                lumNonDark = totalLumNonDark,
+                hasSample = true
             };
-            player.CountingJobHandle = player.PixelCountingJob.Schedule();
             player.hasPendingCount = true;
         }
         protected bool CompleteCountPixels(PlayerLitScoreProfile player, out int shine, out int high, out int highMid, out int mid, out int midLow, out int low, out int dark, out float lum, out float lumNonDark, out int valid)
@@ -410,17 +436,13 @@ namespace ThatsLit
             lum = 0;
             lumNonDark = 0;
 
-            player.CountingJobHandle.Complete();
-            var job = player.PixelCountingJob;
             if (player.IsProxy == true)
             {
-                job.tex = default;
-                player.PixelCountingJob = job;
-                if (player.hasPendingCount || player.persistentCounted.IsCreated || player.persistentLum.IsCreated)
+                if (player.hasPendingCount)
                     player.DisposeBuffers(); // A proxy never counts locally
                 return false;
             }
-            // Nothing scheduled since the last completion: reuse a cached angle sample when enabled,
+            // Nothing sampled since the last completion: reuse a cached angle sample when enabled,
             // otherwise report false so callers do not push an all-zero frame into frame0..5.
             if (!player.hasPendingCount)
             {
@@ -459,45 +481,24 @@ namespace ThatsLit
             }
             player.hasPendingCount = false;
 
-            // Persistent buffers are kept for the next readback (released in PlayerLitScoreProfile.DisposeBuffers()).
-            if (job.lum.IsCreated && job.lum.Length >= 2)
-            {
-                lum = job.lum[0];
-                lumNonDark = job.lum[1];
-            }
-            if (job.counted.IsCreated && job.counted.Length >= 8)
-            {
-                shine = job.counted[0];
-                high = job.counted[1];
-                highMid = job.counted[2];
-                mid = job.counted[3];
-                midLow = job.counted[4];
-                low = job.counted[5];
-                dark = job.counted[6];
-                valid = job.counted[7];
-            }
+            var current = player.pendingSample;
+            shine = current.shine;
+            high = current.high;
+            highMid = current.highMid;
+            mid = current.mid;
+            midLow = current.midLow;
+            low = current.low;
+            dark = current.dark;
+            valid = current.valid;
+            lum = current.lum;
+            lumNonDark = current.lumNonDark;
+
             int angleIdx = player.pendingCountAngleIndex;
             if ((uint)angleIdx >= 6u) angleIdx = 0;
-            player.cachedAngleSamples[angleIdx] = new PlayerLitScoreProfile.CachedPixelSample
-            {
-                shine = shine,
-                high = high,
-                highMid = highMid,
-                mid = mid,
-                midLow = midLow,
-                low = low,
-                dark = dark,
-                valid = valid,
-                lum = lum,
-                lumNonDark = lumNonDark,
-                hasSample = true
-            };
+            player.cachedAngleSamples[angleIdx] = current;
             player.lastCompletedAngleIndex = angleIdx;
             player.cachedReadAngleIndex = angleIdx;
             player.hasAnyPixelSample = true;
-            job.tex = default;
-            player.PixelCountingJob = job;
-            // Logger.LogInfo(string.Format("F{0} Counted {1} px", Time.frameCount, valid));
             return true;
         }
 
