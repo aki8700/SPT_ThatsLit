@@ -839,19 +839,6 @@ namespace ThatsLit
             }
             else return "?";
         }
-        internal static T ExpensiveCopyComponent<T>(T original, GameObject destination, System.Reflection.BindingFlags bindingFlags) where T : Component
-        {
-            if (original == null || destination == null) return null;
-            System.Type type = original.GetType();
-            Component copy = destination.AddComponent(type);
-            System.Reflection.FieldInfo[] fields = type.GetFields(bindingFlags);
-            foreach (System.Reflection.FieldInfo field in fields)
-            {
-                if (field.IsInitOnly || field.IsLiteral) continue;
-                field.SetValue(copy, field.GetValue(original));
-            }
-            try { return (T)copy; } catch (InvalidCastException) { return default; }
-        }
 
         internal static float GetPoseFactor(float currentPoseLevel, float maxPoseLevel, bool isInPronePose)
         {

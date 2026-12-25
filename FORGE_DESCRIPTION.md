@@ -137,7 +137,7 @@ All final changes obey two global limits:
 - **BepInEx 6 IL2CPP & `.NET 10` migration**:
   - Migrated `ThatsLit.Core` and `ThatsLit.Sync` to `BasePlugin` + `SPTushonka.Reflection`, registered `ThatsLitGameworld` / `ThatsLitPlayer` / behaviour hosts via `ClassInjector`, and updated type checks, equality checks, and container traversal for IL2CPP.
   - Moved `ExtraVisibleDistancePatch` to `EnemyPartVision.CalculatePartVisibility` (`[PatchPrefix]` with per-frame caching and flash guard), moved `BlindFirePatch` to `BotAimingData.CheckDistAndRecalc`, and updated `InitiateShotMonitor` to read `__instance?._player`.
-  - Switched brightness camera readback to non-stripped `AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, callback)` and replaced `CountPixelsJob : IJob` with direct managed pixel counting over `ReadOnlySpan<Color32>` from `req.GetDataRaw(0)`.
+  - Replaced stripped `AsyncGPUReadback.Request` overloads with the surviving native `CommandBuffer::Internal_RequestAsyncReadback_6_Injected` icall (resolved via `IL2CPP.il2cpp_resolve_icall` and dispatched via `Graphics.ExecuteCommandBuffer`), and replaced `CountPixelsJob : IJob` with direct managed pixel counting over `ReadOnlySpan<Color32>` from `req.GetDataRaw(0)`.
   - Replaced `Newtonsoft.Json` compatibility parsing with `System.Text.Json`.
   - Replaced `ConditionalWeakTable<BotAimingData, ...>` caches with bounded `IntPtr`-keyed dictionaries cleared on raid end.
 - **Optional Fika `3.0.x` and Headless `2.0.x` Sync (`ThatsLit.Sync`)**:

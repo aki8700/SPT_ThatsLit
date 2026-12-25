@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.SceneManagement;
 
 using BaseCellClass = GPUInstancer.GPUInstancerCell;
@@ -33,6 +34,8 @@ namespace ThatsLit
         private float _nextPlayerScanTime = float.NegativeInfinity;
         private float _nextThrottlerPruneTime;
         private readonly List<string> _staleThrottlerKeys = new List<string>();
+        private UnityAction<Scene, LoadSceneMode> _onSceneLoadedAction;
+        private UnityAction<Scene> _onSceneUnloadedAction;
 
         private void Update()
         {
@@ -111,8 +114,16 @@ namespace ThatsLit
                 Logger.LogError("Dispose Component Error");
             }
 
-            SceneManager.sceneLoaded -= OnSceneLoaded;
-            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            if (_onSceneLoadedAction != null)
+            {
+                SceneManager.remove_sceneLoaded(_onSceneLoadedAction);
+                _onSceneLoadedAction = null;
+            }
+            if (_onSceneUnloadedAction != null)
+            {
+                SceneManager.remove_sceneUnloaded(_onSceneUnloadedAction);
+                _onSceneUnloadedAction = null;
+            }
             AllThatsLitPlayers?.Clear();
             MainThatsLitPlayer = null;
             ScoreCalculator = null;
@@ -169,8 +180,10 @@ namespace ThatsLit
             ResetWeatherCache();
 
             ThatsLitGameworld.Instance = this;
-            SceneManager.sceneLoaded += OnSceneLoaded;
-            SceneManager.sceneUnloaded += OnSceneUnloaded;
+            _onSceneLoadedAction = (Action<Scene, LoadSceneMode>)OnSceneLoaded;
+            _onSceneUnloadedAction = (Action<Scene>)OnSceneUnloaded;
+            SceneManager.add_sceneLoaded(_onSceneLoadedAction);
+            SceneManager.add_sceneUnloaded(_onSceneUnloadedAction);
 
             // EFT 40743: no "No session!" throw. Headless/Fika may not expose a full client session here.
             TarkovApplication app = null;

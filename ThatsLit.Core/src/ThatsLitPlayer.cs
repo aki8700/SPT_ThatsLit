@@ -1100,7 +1100,7 @@ namespace ThatsLit
                 if (!_loggedFirstReadbackSuccess)
                 {
                     _loggedFirstReadbackSuccess = true;
-                    Logger.LogInfo($"[That's Lit] First GPU readback succeeded: {req.width}x{req.height}, layerDataSize={dataSize}, pixels={pixelCount}, rtFormat={rt?.format}, backend={NativeAsyncGpuReadback.SelectedBackend}");
+                    Logger.LogInfo($"[That's Lit] First GPU readback succeeded: {req.width}x{req.height}, layerDataSize={dataSize}, pixels={pixelCount}, rtFormat={rt?.format}, graphicsFormat={rt?.graphicsFormat}, backend={NativeAsyncGpuReadback.SelectedBackend}");
                 }
                 profile.pendingCountAngleIndex = _pendingReadbackAngle;
                 unsafe

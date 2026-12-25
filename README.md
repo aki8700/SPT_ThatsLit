@@ -25,7 +25,7 @@
 - Migrated `ThatsLit.Core` and `ThatsLit.Sync` to **`.NET 10` / BepInEx 6 IL2CPP (`BasePlugin` + `SPTushonka.Reflection`)** with `ClassInjector` registration and `TryCast<>()` / IL2CPP pointer equality safety.
 - Moved `ExtraVisibleDistancePatch` from inlined `EnemyInfo.GetAdditionalSensorDistance` to `EnemyPartVision.CalculatePartVisibility` (`[PatchPrefix]` with per-frame/bot/player caching and flash guard).
 - Moved `BlindFirePatch` from `CallerCount(0)` `BotAimingData.UpdateEndTargetPoint` to `BotAimingData.CheckDistAndRecalc`, and updated `InitiateShotMonitor` to read `__instance?._player`.
-- Switched GPU brightness readback to the non-stripped `AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, callback)` overload and replaced `CountPixelsJob : IJob` with direct managed pixel counting over `ReadOnlySpan<Color32>` from `req.GetDataRaw(0)`.
+- Replaced stripped `AsyncGPUReadback.Request` overloads with the surviving native `CommandBuffer::Internal_RequestAsyncReadback_6_Injected` icall (resolved via `IL2CPP.il2cpp_resolve_icall` and dispatched via `Graphics.ExecuteCommandBuffer`), and replaced `CountPixelsJob : IJob` with direct managed pixel counting over `ReadOnlySpan<Color32>` from `req.GetDataRaw(0)`.
 - Replaced `Newtonsoft.Json` compatibility-file parsing with `System.Text.Json`.
 - Replaced `ConditionalWeakTable<BotAimingData, ...>` caches with bounded `IntPtr`-keyed dictionaries cleared on raid end, and fixed IL2CPP container dispatch in `CollectDevices` via `GetIl2CppType()`.
 
