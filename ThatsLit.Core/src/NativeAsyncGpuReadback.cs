@@ -87,7 +87,7 @@ namespace ThatsLit
                 SelectedBackend = "CommandBuffer.Internal_RequestAsyncReadback_6_Injected";
             }
 
-            log?.LogInfo(
+            log?.LogMessage(
                 $"[That's Lit] NativeAsyncGpuReadback probe: " +
                 $"WaitAllRequests=0x{ptrWaitAll.ToInt64():X}, " +
                 $"CmdReq7Inj=0x{ptrCmdReq7Inj.ToInt64():X}, " +

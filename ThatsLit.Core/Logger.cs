@@ -10,6 +10,7 @@ namespace ThatsLit
             () => BepInEx.Logging.Logger.CreateLogSource("That's Lit"),
             LazyThreadSafetyMode.ExecutionAndPublication);
 
+        public static void LogMessage(object data) => Log(LogLevel.Message, data);
         public static void LogInfo(object data) => Log(LogLevel.Info, data);
         public static void LogDebug(object data) => Log(LogLevel.Debug, data);
         public static void LogWarning(object data) => Log(LogLevel.Warning, data);

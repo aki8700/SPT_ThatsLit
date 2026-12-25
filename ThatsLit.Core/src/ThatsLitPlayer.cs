@@ -1100,7 +1100,7 @@ namespace ThatsLit
                 if (!_loggedFirstReadbackSuccess)
                 {
                     _loggedFirstReadbackSuccess = true;
-                    Logger.LogInfo($"[That's Lit] First GPU readback succeeded: {req.width}x{req.height}, layerDataSize={dataSize}, pixels={pixelCount}, rtFormat={rt?.format}, graphicsFormat={rt?.graphicsFormat}, backend={NativeAsyncGpuReadback.SelectedBackend}");
+                    Logger.LogMessage($"[That's Lit] First GPU readback succeeded: {req.width}x{req.height}, layerDataSize={dataSize}, pixels={pixelCount}, rtFormat={rt?.format}, graphicsFormat={rt?.graphicsFormat}, backend={NativeAsyncGpuReadback.SelectedBackend}");
                 }
                 profile.pendingCountAngleIndex = _pendingReadbackAngle;
                 unsafe
@@ -1328,8 +1328,8 @@ namespace ThatsLit
             _readbackInFlight = false;
             if (_readbackCmd != null)
             {
-                _readbackCmd.Release();
-                _readbackCmd.Dispose();
+                if (_readbackCmd.m_Ptr != IntPtr.Zero)
+                    _readbackCmd.Dispose();
                 _readbackCmd = null;
             }
             // Always release the persistent pixel-count buffers (a proxy-requested profile survives DisableBrightness()).
