@@ -40,7 +40,8 @@ namespace ThatsLit
         public RaidSettings ActiveRaidSettings => gameworld?.activeRaidSettings;
         public Player Player { get; internal set; }
         public float fog, rain, cloud;
-        AsyncGPUReadbackRequest gquReq;
+        CommandBuffer _readbackCmd;
+        float _readbackSubmittedTime;
         const float InitialIndoorSpawnOffsetSeconds = 10f;
         internal float lastOutside;
         /// <summary>
@@ -578,7 +579,9 @@ namespace ThatsLit
                 // Remember that proxies also have a PlayerLitScoreProfile
 
                 // 1. Always read back the previously rendered frame before deciding whether to render again.
-                bool readbackDone = !_readbackInFlight || gquReq.done;
+                if (_readbackInFlight && (Time.unscaledTime - _readbackSubmittedTime) > 1.0f)
+                    _readbackInFlight = false;
+                bool readbackDone = !_readbackInFlight;
                 if (readbackDone && _hasUnreadRender)
                 {
                     _hasUnreadRender = false;
@@ -591,14 +594,29 @@ namespace ThatsLit
                         Graphics.CopyTexture(rt, slowRT);
                         _nextDebugCopyTime = Time.time + 0.5f;
                     }
+                    if (!NativeAsyncGpuReadback.IsAvailable)
+                    {
+                        if (!_loggedReadbackUnavailable)
+                        {
+                            _loggedReadbackUnavailable = true;
+                            Logger.LogError("[That's Lit] Native AsyncGPUReadback icall is unavailable; GPU brightness readback is disabled.");
+                        }
+                        return;
+                    }
                     if (_readbackCallback == null)
                         _readbackCallback = (Action<AsyncGPUReadbackRequest>)OnReadbackComplete;
+                    if (_readbackCmd == null)
+                    {
+                        _readbackCmd = new CommandBuffer();
+                        _readbackCmd.name = "ThatsLit.Readback";
+                    }
                     _pendingReadbackGen = _readbackGeneration;
                     _pendingReadbackAngle = _renderedAngleIndex;
                     _readbackInFlight = true;
+                    _readbackSubmittedTime = Time.unscaledTime;
                     try
                     {
-                        gquReq = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, _readbackCallback);
+                        NativeAsyncGpuReadback.RequestRgba32(_readbackCmd, rt, 0, _readbackCallback);
                     }
                     catch
                     {
@@ -616,7 +634,7 @@ namespace ThatsLit
 
                 if (ThatsLitPlugin.EnabledLighting.Value)
                 {
-                    bool readbackSlotFree = !_hasUnreadRender && (!_readbackInFlight || gquReq.done);
+                    bool readbackSlotFree = !_hasUnreadRender && !_readbackInFlight;
                     if (!useThrottling)
                     {
                         shouldRender = readbackSlotFree;
@@ -1050,6 +1068,8 @@ namespace ThatsLit
         Il2CppSystem.Action<AsyncGPUReadbackRequest> _readbackCallback;
         bool _destroyed;
         bool _readbackInFlight;
+        bool _loggedReadbackUnavailable;
+        static bool _loggedFirstReadbackSuccess;
         int _readbackGeneration;
         int _pendingReadbackGen;
         void OnReadbackComplete (AsyncGPUReadbackRequest req)
@@ -1077,6 +1097,11 @@ namespace ThatsLit
                 int pixelCount = dataSize / 4; // TextureFormat.RGBA32 -> 4 bytes per Color32
                 if (dataPtr == IntPtr.Zero || pixelCount <= 0)
                     return;
+                if (!_loggedFirstReadbackSuccess)
+                {
+                    _loggedFirstReadbackSuccess = true;
+                    Logger.LogInfo($"[That's Lit] First GPU readback succeeded: {req.width}x{req.height}, layerDataSize={dataSize}, pixels={pixelCount}, rtFormat={rt?.format}, backend={NativeAsyncGpuReadback.SelectedBackend}");
+                }
                 profile.pendingCountAngleIndex = _pendingReadbackAngle;
                 unsafe
                 {
@@ -1298,8 +1323,15 @@ namespace ThatsLit
             _destroyed = true;
             _readbackGeneration++;
             _glassColliderCache.Clear();
-            if (_readbackInFlight && !gquReq.done) gquReq.WaitForCompletion();
+            if (_readbackInFlight)
+                AsyncGPUReadback.WaitAllRequests();
             _readbackInFlight = false;
+            if (_readbackCmd != null)
+            {
+                _readbackCmd.Release();
+                _readbackCmd.Dispose();
+                _readbackCmd = null;
+            }
             // Always release the persistent pixel-count buffers (a proxy-requested profile survives DisableBrightness()).
             PlayerLitScoreProfile?.DisposeBuffers();
             DisableBrightness();

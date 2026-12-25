@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>ThatsLit.Sync</AssemblyName>
     <LangVersion>latest</LangVersion>
-    <Version>1.500.0</Version>
+    <Version>1.500.1</Version>
     <Product>That's Lit Sync</Product>
     <Description>Optional Fika 3.0 / Headless 2.0 sync plugin for That's Lit</Description>
     <Copyright>Copyright © 2024 BA</Copyright>

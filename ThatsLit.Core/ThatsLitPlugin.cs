@@ -27,7 +27,7 @@ namespace ThatsLit
         public const int TarkovVersion = 48982;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "aki8700-ThatsLit";
-        public const string ModVersion = "1.500.0";
+        public const string ModVersion = "1.500.1";
         public const string SPTGUID = "com.sptushonka.core";
         public const string SPTVersion = "5.0.0";
         private static long modVersionComparable;
@@ -117,6 +117,7 @@ namespace ThatsLit
             ClassInjector.RegisterTypeInIl2Cpp<ThatsLitGameworld>();
             ClassInjector.RegisterTypeInIl2Cpp<ThatsLitPlayer>();
             AddComponent<ThatsLitPluginBehaviour>();
+            NativeAsyncGpuReadback.TryInitialize(Log);
 
             string mode = IsBatchMode ? "Headless" : "Client";
             string integrations = SAINLoaded && cometLoaded ? "SAIN + COMET"
