@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $notifierPath -PathType Leaf) {
     }
 }
 
-$assembly = Join-Path $PSScriptRoot "bin\Release\net472\ThatsLit.Sync.dll"
+$assembly = Join-Path $PSScriptRoot "bin\Release\net10.0\ThatsLit.Sync.dll"
 if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
     throw "Build ThatsLit.Sync in Release configuration before packaging ($assembly not found)."
 }
@@ -35,7 +35,7 @@ if (-not $dllVersion -or ($dllVersion -ne $version -and -not $dllVersion.StartsW
     throw "Stale DLL detected: expected version '$version' but $assembly has FileVersion '$dllVersion'. Rebuild in Release configuration."
 }
 
-$archive = Join-Path $PSScriptRoot "ThatsLitSync_${version}_Fika2.4.zip"
+$archive = Join-Path $PSScriptRoot "ThatsLitSync_${version}_Fika3.0.zip"
 if (Test-Path -LiteralPath $archive -PathType Leaf) {
     Remove-Item -LiteralPath $archive -Force
 }

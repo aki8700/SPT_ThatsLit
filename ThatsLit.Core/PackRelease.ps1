@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $notifierFile -PathType Leaf) {
     }
 }
 
-$coreDll = Join-Path $PSScriptRoot "bin\Release\net472\ThatsLit.Core.dll"
+$coreDll = Join-Path $PSScriptRoot "bin\Release\net10.0\ThatsLit.Core.dll"
 if (-not (Test-Path -LiteralPath $coreDll -PathType Leaf)) {
     throw "Missing build output: $coreDll. Build ThatsLit.Core in Release configuration before packaging."
 }
@@ -52,7 +52,7 @@ foreach ($required in $licenseFile, $readmeFile) {
         throw "Missing release file: $required."
     }
 }
-$archivePath = Join-Path $PSScriptRoot "ThatsLit_${version}_SPT4.1.zip"
+$archivePath = Join-Path $PSScriptRoot "ThatsLit_${version}_SPT5.0.zip"
 $stagingDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ThatsLit_Pack_" + [System.Guid]::NewGuid().ToString("N"))
 
 try {

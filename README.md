@@ -1,8 +1,8 @@
-# That's Lit - Logical AI Vision (Unofficial SPT 4.1.x Port)
+# That's Lit - Logical AI Vision (Unofficial SPT 5.0.0 Port)
 
 > **Unofficial Community Port Notice**
 >
-> This is an **unofficial community port** of **That's Lit** by **[No3371 / BA](https://github.com/No3371/SPT_ThatsLit)** updated for **SPT 4.1.x (EFT 0.16.9.5.40743)**, **SAIN 4.5.x**, and optional **Fika 2.4.x / Headless 1.5.x**.
+> This is an **unofficial community port** of **That's Lit** by **[No3371 / BA](https://github.com/No3371/SPT_ThatsLit)** updated for **SPT 5.0.0 (EFT 1.3.5.1.48982, BepInEx 6 IL2CPP / .NET 10)**, **SAIN 4.6.x**, and optional **Fika 3.0.x / Headless 2.0.x**.
 >
 > - All credit for the original concept, design, and codebase belongs to **No3371 / BA**.
 > - This port is distributed under the original repository's **MIT License** (`Copyright (c) 2023 BA` — see [`LICENSE`](./LICENSE)).
@@ -13,23 +13,24 @@
 
 ## Supported Versions
 
-- **SPT**: `4.1.x` (built & tested on SPT `4.1.6` / EFT `0.16.9.5.40743`)
-- **SAIN**: `4.5.x` (optional, recommended)
-- **Fika / Headless (Optional)**: Fika `2.4.x` + Fika Headless `1.5.x` via the separate `ThatsLit.Sync` addon download
+- **SPT**: `5.0.0` (built on SPT `5.0.0` / EFT `1.3.5.1.48982`, BepInEx 6 IL2CPP, `.NET 10`)
+- **SAIN**: `4.6.x` (optional, recommended)
+- **Fika / Headless (Optional)**: Fika `3.0.x` + Fika Headless `2.0.x` via the separate `ThatsLit.Sync` addon download
 
 ---
 
-## What's New in This SPT 4.1.x Port
+## What's New in This SPT 5.0.0 Port
 
-### SPT 4.1 / EFT `0.16.9.5.40743` & SAIN 4.5.x Compatibility
-- Updated vision, sighting, and aiming patches for EFT `0.16.9.5.40743` (`SeenCoefPatch` polarity fix + double precision, `PartVisionThresholdPatch`, `ExtraVisibleDistancePatch`, `EncounteringPatch`, `BlindFirePatch`).
-- Updated terrain/grass sampling for EFT 0.16.9 GPU Instancer (`GPUInstancerDetailCell`) and safe `TarkovApplication.Exist` lookup.
-- Added compatibility for **SAIN 4.5.x** (including `_nextAimingDelay` handling and preventing double vision-distance additions).
-  - Removed the `Interrupt SAIN No Bush` option. SAIN 4.5.x no longer has the component it hooked.
-- Disabled upstream 3.10 `UpdateNotifier` check to prevent false update prompts.
+### SPT 5.0.0 / EFT `1.3.5.1.48982` & BepInEx 6 IL2CPP Migration
+- Migrated `ThatsLit.Core` and `ThatsLit.Sync` to **`.NET 10` / BepInEx 6 IL2CPP (`BasePlugin` + `SPTushonka.Reflection`)** with `ClassInjector` registration and `TryCast<>()` / IL2CPP pointer equality safety.
+- Moved `ExtraVisibleDistancePatch` from inlined `EnemyInfo.GetAdditionalSensorDistance` to `EnemyPartVision.CalculatePartVisibility` (`[PatchPrefix]` with per-frame/bot/player caching and flash guard).
+- Moved `BlindFirePatch` from `CallerCount(0)` `BotAimingData.UpdateEndTargetPoint` to `BotAimingData.CheckDistAndRecalc`, and updated `InitiateShotMonitor` to read `__instance?._player`.
+- Switched GPU brightness readback to the non-stripped `AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, callback)` overload and replaced `CountPixelsJob : IJob` with direct managed pixel counting over `ReadOnlySpan<Color32>` from `req.GetDataRaw(0)`.
+- Replaced `Newtonsoft.Json` compatibility-file parsing with `System.Text.Json`.
+- Replaced `ConditionalWeakTable<BotAimingData, ...>` caches with bounded `IntPtr`-keyed dictionaries cleared on raid end, and fixed IL2CPP container dispatch in `CollectDevices` via `GetIl2CppType()`.
 
-### Optional Fika 2.4.x & Headless 1.5.x Support (`ThatsLit.Sync`)
-- Updated `ThatsLit.Sync` for Fika `2.4.x` (`Fika.Core.Networking.LiteNetLib`, `FikaPlayer`, sender verification).
+### Optional Fika 3.0.x & Headless 2.0.x Support (`ThatsLit.Sync`)
+- Updated `ThatsLit.Sync` for Fika `3.0.x` / Headless `2.0.x` (`Fika.Core.Networking.LiteNetLib`, `FikaPlayer`, cached `FikaServer` / `FikaClient` references, pointer-safe sender verification).
 - Syncs both **brightness** and **18-bucket directional grass/prone concealment** (`TerrainScorePacket`) from clients to the host/headless so bots react accurately to every player in Co-op and Headless raids.
 - Headless (`-batchmode`) skips GPU camera rendering automatically while keeping local foliage checks and synced brightness/terrain scores active for bots.
 
@@ -53,15 +54,15 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 
 ## Installation
 
-### Single-Player (Solo SPT 4.1.x)
-1. Download the release archive (`ThatsLit_1.416.1_SPT4.1.zip`).
+### Single-Player (Solo SPT 5.0.0)
+1. Download the release archive (`ThatsLit_1.500.0_SPT5.0.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).
 
 ### Fika Co-op / Local Headless (Optional)
 1. Install `ThatsLit.Core` as above on **both** the client(s) and the host / Headless client.
-2. Also download the separate addon (`ThatsLitSync_<version>_Fika2.4.zip`, same version as the main archive) and extract it into your SPT root directory the same way, on **both** the client(s) and the host / Headless client.
+2. Also download the separate addon (`ThatsLitSync_<version>_Fika3.0.zip`, same version as the main archive) and extract it into your SPT root directory the same way, on **both** the client(s) and the host / Headless client.
    - It adds `BepInEx\plugins\ThatsLit\ThatsLit.Sync.dll` next to `ThatsLit.Core.dll`.
    - *(Solo players without Fika do **not** need the Sync addon.)*
 
