@@ -17,7 +17,7 @@ namespace ThatsLit
     {
         public const string Title = ModName;
         public const string Description = "One step closer to fair gameplay, by giving AIs non-perfect vision and reactions. Because we too deserve grasses, bushes and nights.";
-        public const string Configuration = SPTVersion;
+        public const string Configuration = "5.0.x";
         public const string Company = "";
         public const string Product = ModName;
         public const string Copyright = "Copyright © 2024 BA";
@@ -27,9 +27,9 @@ namespace ThatsLit
         public const int TarkovVersion = 48982;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "aki8700-ThatsLit";
-        public const string ModVersion = "1.500.1";
+        public const string ModVersion = "1.500.2";
         public const string SPTGUID = "com.sptushonka.core";
-        public const string SPTVersion = "5.0.0";
+        public const string SPTVersion = "~5.0.0";
         private static long modVersionComparable;
 
         public static long ModVersionComparable

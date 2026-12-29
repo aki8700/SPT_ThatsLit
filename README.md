@@ -13,7 +13,7 @@
 
 ## Supported Versions
 
-- **SPT**: `5.0.0` (built on SPT `5.0.0` / EFT `1.3.5.1.48982`, BepInEx 6 IL2CPP, `.NET 10`)
+- **SPT**: `5.0.x` (`5.0.0` / `5.0.1`, built on SPT `5.0.0` / EFT `1.3.5.1.48982`, BepInEx 6 IL2CPP, `.NET 10`)
 - **SAIN**: `4.6.x` (optional, recommended)
 - **Fika / Headless (Optional)**: Fika `3.0.x` + Fika Headless `2.0.x` via the separate `ThatsLit.Sync` addon download
 
@@ -55,7 +55,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ## Installation
 
 ### Single-Player (Solo SPT 5.0.0)
-1. Download the release archive (`ThatsLit_1.500.1_SPT5.0.zip`).
+1. Download the release archive (`ThatsLit_1.500.2_SPT5.0.zip`).
 2. Extract the **`BepInEx`** folder directly into your SPT root directory (where `EscapeFromTarkov.exe` is located) using 7-Zip or Bandizip.
    - Resulting path: `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` (along with the `.thatslitcompat.json` files).
 3. If using the brightness module, enable **Throttle Camera** in F12 to limit camera renders. If using COMET, choose your [lighting settings](#lighting-with-comet).

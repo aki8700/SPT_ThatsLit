@@ -24,7 +24,7 @@ namespace ThatsLit.Sync
     {
         public const string Title = ModName;
         public const string Description = "Optional Fika 3.0 / Headless 2.0 sync plugin for That's Lit";
-        public const string Configuration = SPTVersion;
+        public const string Configuration = "5.0.x";
         public const string Company = "";
         public const string Product = ModName;
         public const string Copyright = "Copyright © 2024 BA";
@@ -34,15 +34,15 @@ namespace ThatsLit.Sync
         public const int TarkovVersion = 48982;
         public const string EscapeFromTarkov = "EscapeFromTarkov.exe";
         public const string ModName = "aki8700-ThatsLitSync";
-        public const string ModVersion = "1.500.1";
+        public const string ModVersion = "1.500.2";
         public const string SPTGUID = "com.sptushonka.core";
-        public const string SPTVersion = "5.0.0";
+        public const string SPTVersion = "~5.0.0";
     }
 
     [BepInPlugin("bastudio.thatslit.sync", ModName, ModVersion)]
     [BepInDependency(SPTGUID, SPTVersion)]
     [BepInDependency("bastudio.thatslit", ModVersion)]
-    [BepInDependency("com.fika.core", "3.0.0")]
+    [BepInDependency("com.fika.core", "~3.0.0")]
     [BepInDependency("com.fika.headless", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInProcess(EscapeFromTarkov)]
     [DefaultExecutionOrder(100)]

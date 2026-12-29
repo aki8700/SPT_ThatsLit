@@ -128,7 +128,7 @@ All final changes obey two global limits:
 
 #### Supported Versions
 
-- **SPT**: `5.0.0` (built for SPT `5.0.0` / EFT `1.3.5.1.48982`, BepInEx 6 IL2CPP / `.NET 10`)
+- **SPT**: `5.0.x` (`5.0.0` / `5.0.1`, built for SPT `5.0.0` / EFT `1.3.5.1.48982`, BepInEx 6 IL2CPP / `.NET 10`)
 - **SAIN**: `4.6.x` (optional, recommended)
 - **Fika / Headless**: Optional Fika `3.0.x` + Fika Headless `2.0.x` via the separate `ThatsLit.Sync` addon
 
@@ -160,7 +160,7 @@ The port reuses GPU readback buffers and looks up terrain detail cells directly 
 ### Installation & Fika
 
 #### Single-Player (Solo SPT 5.0.0)
-1. Download **`ThatsLit_1.500.1_SPT5.0.zip`**.
+1. Download **`ThatsLit_1.500.2_SPT5.0.zip`**.
 2. Extract the **`BepInEx`** folder directly into your SPT root folder (where `EscapeFromTarkov.exe` lives) using 7-Zip or Bandizip.
    - Verify you have `BepInEx\plugins\ThatsLit\ThatsLit.Core.dll` and the `.thatslitcompat.json` files.
 3. Launch the game and press **F12** to confirm **That's Lit** appears in the Configuration Manager.
