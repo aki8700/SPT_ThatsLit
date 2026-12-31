@@ -2,7 +2,7 @@
 
 > **Unofficial Community Port Notice**
 >
-> This is an **unofficial community port** of **That's Lit** by **[No3371 / BA](https://github.com/No3371/SPT_ThatsLit)** updated for **SPT 5.0.0 (EFT 1.3.5.1.48982, BepInEx 6 IL2CPP / .NET 10)**, **SAIN 4.6.x**, and optional **Fika 3.0.x / Headless 2.0.x**.
+> This is an **unofficial community port** of **That's Lit** by **[No3371 / BA](https://github.com/No3371/SPT_ThatsLit)** updated for **SPT 5.0.0 (EFT 1.3.5.1.48982, BepInEx 6 IL2CPP / .NET 10)**, **SAIN 5.0.0 RC**, and optional **Fika 3.0.x / Headless 2.0.x**.
 >
 > - All credit for the original concept, design, and codebase belongs to **No3371 / BA**.
 > - This port is distributed under the original repository's **MIT License** (`Copyright (c) 2023 BA` — see [`LICENSE`](./LICENSE)).
@@ -14,7 +14,7 @@
 ## Supported Versions
 
 - **SPT**: `5.0.x` (`5.0.0` / `5.0.1`, built on SPT `5.0.0` / EFT `1.3.5.1.48982`, BepInEx 6 IL2CPP, `.NET 10`)
-- **SAIN**: `4.6.x` (optional, recommended)
+- **SAIN**: `5.0.0` RC (optional, recommended)
 - **Fika / Headless (Optional)**: Fika `3.0.x` + Fika Headless `2.0.x` via the separate `ThatsLit.Sync` addon download
 
 ---
